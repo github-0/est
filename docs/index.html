@@ -2,294 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>EST — Eurovision Score Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0D0B1E">
+<!-- Keep the web app out of search results; it's reached through the README or a shared link. -->
+<meta name="robots" content="noindex, nofollow">
+<!-- Content Security Policy (GitHub Pages can't send headers, so it's a meta tag): scripts and fonts
+     only from this site (the Firebase SDK and fonts are served from here, see vendor/README.md); data
+     only to Firebase; no inline scripts. Inline styles stay allowed: the pages set CSS variables in
+     style attributes. On localhost, the Firebase emulators (?emulator=…) are allowed too. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com http://127.0.0.1:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>EST — Eurovision Score Tracker (web)</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
-<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;600;700;800&family=Hanken+Grotesk:wght@400;500;600&family=Roboto:wght@500&display=swap" rel="stylesheet">
-<style>
-:root{
-  --bg:#15121d;
-  --bg-2:#1c1828;
-  --card:#221d31;
-  --text:#f1edf8;
-  --muted:#948ba9;
-  --gold:#ffc83d;
-  --cyan:#38d9f5;
-  --purple:#a64dff;
-  --pink:#ff3a8c;
-  --grad:linear-gradient(100deg,var(--cyan) 0%,var(--purple) 52%,var(--pink) 100%);
-  --line:rgba(255,255,255,0.08);
-}
-*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
-html{scroll-behavior:smooth;}
-body{font-family:'Hanken Grotesk',sans-serif;background:var(--bg);color:var(--text);line-height:1.7;-webkit-font-smoothing:antialiased;}
-h2{font-family:'Schibsted Grotesk',sans-serif;font-size:1rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin-bottom:20px;}
-a{color:var(--gold);text-decoration:none;}
-a:hover{text-decoration:underline;}
-.container{max-width:760px;margin:0 auto;padding:0 32px;}
-
-
-/* intro */
-.intro{padding:24px 0 40px;display:grid;grid-template-columns:1fr auto;gap:56px;align-items:center;}
-.intro-banner{display:block;width:400px;height:65px;object-fit:cover;margin:0 0 20px -10px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;}
-.intro-text p{font-size:1.08rem;color:var(--muted);max-width:520px;margin-bottom:12px;}
-.intro-text p b{color:var(--text);font-weight:600;}
-/* Download spans the full row; the two outlined buttons share the row below it equally. */
-.btn-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;max-width:380px;margin-top:24px;}
-.btn-row a{justify-content:center;text-align:center;padding-left:16px;padding-right:16px;}
-.btn-row .dl-btn{grid-column:1 / -1;}
-.dl-btn{display:inline-flex;align-items:center;gap:8px;padding:12px 24px;border-radius:999px;background:var(--gold);color:#1a1206;font-family:'Schibsted Grotesk';font-weight:700;font-size:.9rem;transition:all .15s;}
-.dl-btn:hover{background:#ffd96b;text-decoration:none;transform:translateY(-1px);}
-.gh-btn{display:inline-flex;align-items:center;gap:8px;padding:12px 24px;border-radius:999px;background:transparent;color:var(--text);border:1.5px solid var(--line);font-family:'Schibsted Grotesk';font-weight:700;font-size:.9rem;transition:all .15s;}
-.gh-btn:hover{border-color:rgba(255,255,255,0.3);text-decoration:none;transform:translateY(-1px);}
-.phone{width:240px;flex-shrink:0;border-radius:34px;padding:9px;background:#1c1728;box-shadow:24px 28px 60px -24px rgba(0,0,0,.7),0 0 0 1px var(--line);display:flex;flex-direction:column;}
-.phone img{display:block;width:100%;}
-.screen{border-radius:25px;overflow:hidden;}
-.status-bar{display:block;width:100%;}
-.slider-wrap{overflow:hidden;}
-.slider-track{display:flex;will-change:transform;transition:transform .45s cubic-bezier(.4,0,.2,1);}
-.phone .slider-track img{flex-shrink:0;border-radius:0;}
-
-/* divider */
-hr{border:0;border-top:1px solid var(--line);margin:0;}
-
-/* sections */
-.section{padding:40px 0;}
-
-/* feature list */
-ul.feat{list-style:none;display:flex;flex-direction:column;gap:0;}
-ul.feat li{padding:14px 0;border-bottom:1px solid var(--line);font-size:1rem;color:var(--muted);display:flex;gap:14px;align-items:flex-start;}
-ul.feat li span{flex:1;}
-ul.feat li:first-child{border-top:1px solid var(--line);}
-ul.feat li::before{content:"—";color:var(--gold);font-weight:700;flex-shrink:0;}
-ul.feat li b{color:var(--text);font-weight:600;}
-
-/* tech list */
-ul.tech{list-style:none;display:flex;flex-direction:column;gap:0;}
-ul.tech li{padding:14px 0;border-bottom:1px solid var(--line);font-size:.98rem;color:var(--muted);display:flex;gap:14px;align-items:baseline;}
-ul.tech li:first-child{border-top:1px solid var(--line);}
-ul.tech li::before{content:"·";color:var(--muted);flex-shrink:0;font-size:1.2rem;line-height:1.4;}
-ul.tech li code{font-family:monospace;font-size:.9em;background:var(--card);padding:2px 7px;border-radius:4px;color:var(--cyan);}
-ul.tech li a{color:inherit;text-decoration:underline;}
-ul.tech li a:hover{opacity:0.75;text-decoration:underline;}
-ul.tech li .sub{display:block;position:relative;padding-left:14px;margin-top:6px;font-size:.92em;}
-ul.tech li .sub::before{content:"›";position:absolute;left:0;opacity:.4;}
-
-@media(max-width:640px){
-  .intro{grid-template-columns:1fr;gap:36px;padding-top:16px;}
-  .phone{width:190px;justify-self:center;}
-  .intro-banner{width:340px;height:auto;}
-}
-</style>
+<!-- Installable app (js/pwa.js, sw.js). iPhone takes the apple-touch-icon over the manifest's icons:
+     a full square, since iOS rounds the corners itself. -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<!-- The app's own Montserrat files (app.css), loaded early so text doesn't change font after showing. -->
+<link rel="preload" href="fonts/montserrat-bold.woff2" as="font" type="font/woff2" crossorigin="">
+<link rel="preload" href="fonts/montserrat-extrabold.woff2" as="font" type="font/woff2" crossorigin="">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="css/profile.css">
+<link rel="stylesheet" href="css/points.css">
+<link rel="stylesheet" href="css/summary.css">
+<link rel="stylesheet" href="css/aftershow.css">
+<link rel="stylesheet" href="css/maintenance.css">
+<script type="module" src="app.js"></script>
 </head>
 <body>
-
-
-<main>
-  <div class="container">
-
-    <section class="intro" id="top">
-      <div class="intro-text">
-        <img class="intro-banner" src="assets/banner_full.png" alt="EST — Eurovision Score Tracker">
-        <p><span data-t="desc-prefix"></span><b data-t="desc-bold"></b> <span data-t="desc-rest"></span></p>
-        <p data-t="tagline"></p>
-        <div class="btn-row">
-          <a class="dl-btn" href="https://github.com/github-0/est/releases/latest/download/app-release.apk" data-t="dl"></a>
-          <a class="gh-btn" href="app/" data-t="web"></a>
-          <a class="gh-btn" href="https://github.com/github-0/est">GitHub ↗</a>
-        </div>
-      </div>
-      <div class="phone">
-        <div class="screen">
-        <!-- Placeholder Android status bar, drawn in screenshot pixels (720 px wide), so the screenshots can stay cropped below it. -->
-        <svg class="status-bar" viewBox="0 0 720 56" aria-hidden="true">
-          <rect width="720" height="56" fill="#0d0b1e"/>
-          <text id="status-time" x="58" y="40" fill="#b4adc4" font-family="Roboto,sans-serif" font-size="28" font-weight="500" text-rendering="geometricPrecision">21:00</text>
-          <circle cx="360" cy="28" r="12" fill="#000"/>
-          <g fill="#b4adc4">
-            <path d="M0 0L-16 -16A22.6 22.6 0 0 1 16 -16Z" transform="translate(546 40)"/>
-            <path d="M0 0H24V-24Z" transform="translate(576 40)"/>
-            <rect x="620" y="14" width="14" height="28" rx="3" fill-opacity=".35"/>
-            <rect x="620" y="19" width="14" height="23" rx="3"/>
-            <rect x="623" y="11" width="8" height="4" rx="1"/>
-          </g>
-        </svg>
-        <div class="slider-wrap">
-          <div class="slider-track" id="slider-track">
-            <img data-screen="join" src="assets/screenshots/en_join.webp" alt="Create or join a room">
-            <img data-screen="settings" src="assets/screenshots/en_settings.webp" alt="Room and show">
-            <img data-screen="voting" src="assets/screenshots/en_voting.webp" alt="Voting">
-            <img data-screen="picker" src="assets/screenshots/en_picker.webp" alt="Give points">
-            <img data-screen="summary" src="assets/screenshots/en_summary.webp" alt="Summary">
-            <img data-screen="map" src="assets/screenshots/en_map.webp" alt="Aftershow map">
-            <img data-screen="twins" src="assets/screenshots/en_twins.webp" alt="Taste twins">
-          </div>
-        </div>
-        </div>
-      </div>
-    </section>
-
-
-
-    <section class="section" id="features">
-      <h2 data-t="feat-head"></h2>
-      <ul class="feat" id="feat-list"></ul>
-    </section>
-
-
-
-    <section class="section" id="technical">
-      <h2 data-t="tech-head"></h2>
-      <ul class="tech" id="tech-list"></ul>
-    </section>
-
-  </div>
-</main>
-
-<script>
-let carouselReset;
-const i18n = {
-  en: {
-    'desc-prefix': 'An Android app for ',
-    'desc-bold': 'scoring Eurovision entries in real time',
-    'desc-rest': 'with your group, from the same couch or remotely. Scores sync between all devices. Guess the winners and see post-show analytics.',
-    'tagline': 'No accounts, no ads.',
-    'web': 'Web version',
-    'dl': '↓\u2002Download APK',
-    'feat-head': 'Features',
-    'tech-head': 'Technical',
-    feats: [
-      ['Score entries', 'give 1–12 points for each entry as the show plays out'],
-      ['Group sync', 'see in real time what others in your group are voting'],
-      ['Top 3 predictions', 'guess the final\'s placements before the results are announced'],
-      ['Aftershow', 'see how your group voted and compare your scores to the official results'],
-      ['No registration needed', 'join a group room with a code'],
-    ],
-    techs: [
-      'Using this app requires installing it outside the Play Store.<span class="sub">Understand <a href="https://support.google.com/android/answer/9457058" target="_blank">what this means</a> and verify before installing that you trust the source of the app.</span><span class="sub">Follow your phone\'s prompts to grant permission to install apps from unknown sources.</span><span class="sub">Beyond an internet connection, the app requires no special permissions.</span><span class="sub">If you prefer, you can build your own .apk from the app\'s source code.</span>',
-      'The app connects to a shared Google Firestore backend. You can use your own Firestore instance by building the .apk from source.',
-      'Participants and official results for the shared instance are updated manually each year by the apps developer.',
-      'Your data is purged from the database periodically.',
-      'No data collection except for what you type in yourself.',
-    ]
-  },
-  fi: {
-    'desc-prefix': 'Android-sovellus ',
-    'desc-bold': 'Euroviisu-esitysten pisteytykseen reaaliajassa',
-    'desc-rest': 'ryhmäsi kesken, samalta sohvalta tai etänä. Pisteet synkronoituvat kaikkien laitteiden välillä. Arvaa voittajat ja katso finaalin jälkeinen analytiikka.',
-    'tagline': 'Ei rekisteröintejä, ei mainoksia.',
-    'web': 'Selainversio',
-    'dl': '↓\u2002Lataa APK',
-    'feat-head': 'Ominaisuudet',
-    'tech-head': 'Tekniset tiedot',
-    feats: [
-      ['Pisteytä esitykset', 'anna kullekin esitykselle 1–12 pistettä kisojen edetessä'],
-      ['Ryhmän mielipiteet', 'näe reaaliajassa, mitä muut ryhmässäsi äänestävät'],
-      ['Top 3 -arvaukset', 'arvaa finaalin sijoitukset ennen tulosten julkistamista'],
-      ['Aftershow', 'näe kuinka ryhmäsi äänesti ja vertaa pisteitänne virallisiin tuloksiin'],
-      ['Ei rekisteröintiä', 'liity ryhmäkohtaiseen huoneeseen koodilla'],
-    ],
-    techs: [
-      'Sovelluksen käyttö vaatii sen asennuksen Play Storen ulkopuolelta.<span class="sub">Ymmärrä <a href="https://support.google.com/android/answer/9457058?hl=fi" target="_blank">mitä tämä tarkoittaa</a> ja varmista aina, että luotat sovelluksen lähteeseen.</span><span class="sub">Seuraa puhelimesi ohjeita myöntääksesi luvan sovelluksien asentamiselle tuntemattomista lähteistä.</span><span class="sub">Sovelluksen käyttö ei vaadi internet-yhteyden lisäksi muita käyttöoikeuksia.</span><span class="sub">Halutessasi voit tuottaa oman .apk -tiedoston sovelluksen lähdekoodista.</span>',
-      'Sovellus yhdistää jaettuun Google Firestore -taustajärjestelmään. Voit käyttää omaa Firestore-instanssiasi tuottamalla .apk -tiedoston lähdekoodista.',
-      'Sovelluksen kehittäjä päivittää jaetun Firestore-instanssin osallistujatiedot ja tulokset manuaalisesti vuosittain.',
-      'Syöttämäsi data poistetaan tietokannasta ajoittain.',
-      'Sovellus ei kerää muita tietoja itse syöttämiesi tietojen lisäksi.',
-    ]
-  }
-};
-
-let currentLang = 'en';
-
-function setLang(lang) {
-  const t = i18n[lang];
-  document.querySelectorAll('[data-t]').forEach(el => {
-    const key = el.dataset.t;
-    if (t[key] !== undefined) el.textContent = t[key];
-  });
-  // feature list
-  const fl = document.getElementById('feat-list');
-  fl.innerHTML = t.feats.map(([b,r]) => `<li><span><b>${b}</b> — ${r}</span></li>`).join('');
-  // tech list
-  const tl = document.getElementById('tech-list');
-  tl.innerHTML = t.techs.map(s => `<li><span>${s}</span></li>`).join('');
-  currentLang = lang;
-  document.documentElement.lang = lang;
-  localStorage.setItem('lang', lang);
-  document.querySelectorAll('#slider-track [data-screen]').forEach(img => {
-    img.src = `assets/screenshots/${lang}_${img.dataset.screen}.webp`;
-  });
-  if (typeof carouselReset === 'function') carouselReset();
-}
-
-// Auto-detect: stored pref → browser language → default EN
-const stored = localStorage.getItem('lang');
-const browser = navigator.language.slice(0,2).toLowerCase();
-const initial = stored || (['fi'].includes(browser) ? browser : 'en');
-setLang(initial);
-
-// Double-tapping the logo switches between EN and FI. Counted by hand because a double tap
-// doesn't fire dblclick in every mobile browser.
-(function(){
-  const banner = document.querySelector('.intro-banner');
-  let lastTap = 0;
-  banner.addEventListener('click', () => {
-    const now = Date.now();
-    if (now - lastTap < 350) {
-      lastTap = 0;
-      setLang(currentLang === 'en' ? 'fi' : 'en');
-    } else {
-      lastTap = now;
-    }
-  });
-})();
-
-// Status bar clock: the visitor's local time at page load (doesn't tick).
-(function(){
-  const now = new Date();
-  const pad = n => String(n).padStart(2, '0');
-  document.getElementById('status-time').textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-})();
-
-// Screenshot carousel
-(function(){
-  const track = document.getElementById('slider-track');
-  if (!track) return;
-  const slides = track.querySelectorAll('img');
-  const n = slides.length;
-  if (!n) return;
-
-  track.style.width = (n * 100) + '%';
-  slides.forEach(img => { img.style.width = `calc(100% / ${n})`; });
-
-  let cur = 0, timer;
-
-  function slideTo(i) {
-    cur = ((i % n) + n) % n;
-    track.style.transform = `translateX(-${cur * (100 / n)}%)`;
-  }
-
-  function resetTimer() {
-    clearInterval(timer);
-    timer = setInterval(() => slideTo(cur + 1), 4000);
-  }
-
-  const wrap = track.parentElement;
-  let tx0 = 0;
-  wrap.addEventListener('touchstart', e => { tx0 = e.touches[0].clientX; }, {passive: true});
-  wrap.addEventListener('touchend', e => {
-    const dx = e.changedTouches[0].clientX - tx0;
-    if (Math.abs(dx) > 30) {
-      slideTo(dx < 0 ? cur + 1 : cur - 1);
-      resetTimer();
-    }
-  });
-
-  carouselReset = () => { slideTo(0); resetTimer(); };
-  resetTimer();
-})();
-</script>
+<main id="screen" class="screen"><p class="status">…</p></main>
+<nav id="nav" class="ticket-nav" hidden></nav>
+<div id="toast" role="status"></div>
+<noscript><p class="status">JavaScript is required.</p></noscript>
 </body>
 </html>

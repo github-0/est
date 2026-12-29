@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Eurovision Firestore maintenance tool."""
 
+import argparse
 import base64
+import functools
+import html
 import json
 import random
 import re
+import secrets
 import sys
 import time
 import urllib.error
@@ -31,7 +35,7 @@ _TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z?$")
 # keeps writing production paths ("rooms/ABC123"); _encode_path() applies the
 # mapping, so every request goes to the active environment. Backup, restore and
 # the production → test copy work on the whole database inside _whole_database().
-_ENV_COLLECTIONS = ("rooms", "shows", "results")
+_ENV_COLLECTIONS = ("rooms", "shows", "results", "rejoin")
 _TEST_PREFIX     = "test_"
 _production      = False
 _env_scoping     = True
@@ -355,7 +359,7 @@ def confirm(prompt="Press Y to proceed (anything else cancels): "):
 
 def fetch_room(token, room_code):
     """Return (room_fields_dict, members_list) or None if room not found.
-    Each member has uid, username and lastSeenAt (presence heartbeat timestamp or None)."""
+    Each member has member_id, username and lastSeenAt (presence heartbeat timestamp or None)."""
     doc = get_doc(token, f"rooms/{room_code}")
     if doc is None:
         return None
@@ -367,18 +371,18 @@ def fetch_room(token, room_code):
             last_seen[p_doc["name"].rsplit("/", 1)[-1]] = from_fs(f["lastSeenAt"])
     members = []
     for m_doc in list_collection(token, f"rooms/{room_code}/members"):
-        uid = m_doc["name"].rsplit("/", 1)[-1]
-        f   = m_doc.get("fields", {})
+        member_id = m_doc["name"].rsplit("/", 1)[-1]
+        f         = m_doc.get("fields", {})
         members.append({
-            "uid":        uid,
-            "username":   from_fs(f["username"]) if "username" in f else uid,
-            "lastSeenAt": last_seen.get(uid),
+            "member_id":  member_id,
+            "username":   from_fs(f["username"]) if "username" in f else member_id,
+            "lastSeenAt": last_seen.get(member_id),
         })
     return room_fields, members
 
 
-# Must match PRESENCE_ONLINE_WINDOW_MS in MainViewModel.kt.
-PRESENCE_ONLINE_WINDOW = timedelta(minutes=5)
+# Must match ONLINE_MS in docs/js/session.js.
+PRESENCE_ONLINE_WINDOW = timedelta(minutes=12)
 
 
 def presence_label(last_seen_at):
@@ -397,11 +401,47 @@ def presence_label(last_seen_at):
     return f"last seen {ts.strftime('%Y-%m-%d')}"
 
 
+def _rejoin_codes_for_room(token, room_code):
+    """IDs (rejoin codes) of the rejoin records (rejoin/{rejoinCode} = {room, memberId}) pointing at a
+    room. Found by a query, so this includes the records of members the creator removed in the app:
+    their rejoin code docs are gone, but clients can't delete the records."""
+    body = {"structuredQuery": {
+        "from":  [{"collectionId": _env_path("rejoin")}],
+        "where": {"fieldFilter": {"field": {"fieldPath": "room"}, "op": "EQUAL",
+                                  "value": {"stringValue": room_code}}},
+    }}
+    req = urllib.request.Request(
+        f"{BASE_URL}:runQuery", data=json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req) as r:
+        rows = json.loads(r.read())
+    return [row["document"]["name"].rsplit("/", 1)[-1] for row in rows if "document" in row]
+
+
 def delete_member(token, room_code, uid, username):
+    """Delete a member and everything keyed by its member ID (`uid`), plus its rejoin code (and the
+    code's rejoin record) and the links of every browser (Firebase ID) that acts as it."""
     base = f"rooms/{room_code}"
 
     delete_doc(token, f"{base}/members/{uid}")
     print(f"  Deleted member document ({uid})")
+
+    code_doc = get_doc(token, f"{base}/rejoinCodes/{uid}")
+    if code_doc:
+        rejoin_code = from_fs(code_doc.get("fields", {}).get("code", {"stringValue": ""}))
+        if rejoin_code and delete_doc(token, f"rejoin/{rejoin_code}") != 404:
+            print("  Deleted rejoin record")
+    if delete_doc(token, f"{base}/rejoinCodes/{uid}") != 404:
+        print("  Deleted rejoin code")
+
+    links = [d["name"].rsplit("/", 1)[-1] for d in list_collection(token, f"{base}/links")
+             if from_fs(d.get("fields", {}).get("memberId", {"stringValue": ""})) == uid]
+    for firebase_id in links:
+        delete_doc(token, f"{base}/links/{firebase_id}")
+        delete_doc(token, f"{base}/linkCodes/{firebase_id}")
+    if links:
+        print(f"  Deleted {len(links)} browser link(s)")
 
     delete_doc(token, f"{base}/usernames/{username.lower()}")
     print(f"  Deleted username lock '{username.lower()}'")
@@ -451,6 +491,17 @@ def delete_room(token, room_code):
         delete_doc(token, f"{base}/usernames/{name}")
     print(f"  Deleted {len(names)} username lock(s)")
 
+    for sub, what in (("rejoinCodes", "rejoin code(s)"), ("links", "browser link(s)"), ("linkCodes", "link code(s)")):
+        ids = [d["name"].rsplit("/", 1)[-1] for d in list_collection(token, f"{base}/{sub}")]
+        for doc_id in ids:
+            delete_doc(token, f"{base}/{sub}/{doc_id}")
+        print(f"  Deleted {len(ids)} {what}")
+
+    rejoin_codes = _rejoin_codes_for_room(token, room_code)
+    for rejoin_code in rejoin_codes:
+        delete_doc(token, f"rejoin/{rejoin_code}")
+    print(f"  Deleted {len(rejoin_codes)} rejoin record(s)")
+
     presence = [d["name"].rsplit("/", 1)[-1] for d in list_collection(token, f"{base}/presence")]
     for uid in presence:
         delete_doc(token, f"{base}/presence/{uid}")
@@ -477,8 +528,39 @@ def delete_room(token, room_code):
             delete_doc(token, f"{base}/guesses/{show_id}/picks/{uid}")
         print(f"  Deleted {len(uids2)} guess pick(s) (show: {show_id})")
 
+    delete_doc(token, f"{base}/private/creator")
     delete_doc(token, base)
     print(f"  Deleted room document {room_code}")
+
+
+# ── Creator code ──────────────────────────────────────────────────────────────
+# One shared password for making rooms, in config/creatorCode = {code}. Not an environment
+# collection, so production and test share it. The rules compare it with the code a new room is
+# written with; no client can read it. Rotating stops the old code for new rooms only.
+CREATOR_CODE_PATH   = "config/creatorCode"
+CREATOR_CODE_LENGTH = 8
+_CODE_ALPHABET      = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # the app's room code alphabet (no 0/O, 1/I)
+
+
+def new_creator_code():
+    return "".join(secrets.choice(_CODE_ALPHABET) for _ in range(CREATOR_CODE_LENGTH))
+
+
+def get_creator_code(token):
+    doc = get_doc(token, CREATOR_CODE_PATH)
+    return from_fs(doc["fields"]["code"]) if doc else None
+
+
+def menu_creator_code(token):
+    current = get_creator_code(token)
+    print("\nCreator code: the password the app asks for when making a room (production and test share it).")
+    print(f"  Current: {current or '(none: nobody can make rooms)'}")
+    print("Rotating makes a new code. The old one stops working for new rooms; existing rooms aren't affected.")
+    if not confirm("Press Y to rotate (anything else goes back): "):
+        return
+    code = new_creator_code()
+    patch(token, CREATOR_CODE_PATH, {"code": code})
+    print(f"  New creator code: {code}")
 
 
 def purge_stale_rooms(token, days=90):
@@ -732,63 +814,714 @@ def do_copy_production_to_test(token):
     print("Done.")
 
 
-# ── Upload / demo room ────────────────────────────────────────────────────────
+# ── Participants and results ──────────────────────────────────────────────────
+# Two steps: fetch (Wikipedia or a pasted table → participants.json / results.json) and
+# upload (file → Firestore). Both print a preview and run the checks; an upload whose checks
+# failed needs a confirmation (menu) or --force (command line). The rank is always taken
+# from the source, never computed, so it can be checked against it.
 
-def do_upload_participants(token):
-    if not PARTICIPANTS_FILE.exists():
-        print(f"Error: {PARTICIPANTS_FILE.name} not found.")
-        print(f"Create it at: {PARTICIPANTS_FILE}")
-        print('Format: {"year": 2026, "final": [{"order": 1, "country": "...", "artist": "...", "song": "..."}, ...], "semi1": [], "semi2": []}')
-        return
+APP_ROOT        = Path(__file__).parent.parent
+WIKI_API        = "https://en.wikipedia.org/w/api.php"
+WIKI_HEADERS    = {"User-Agent": "EvFunEnhancer-admin/1.0 (https://github.com/github-0/est)"}
+POINTS_PER_VOTE = 58  # 1–8, 10 and 12 points from every jury and every televote
+SHOW_NAMES      = {"semi1": "first semi-final", "semi2": "second semi-final", "final": "final"}
+SHOW_HEADINGS   = {"semi1": "Semi-final 1", "semi2": "Semi-final 2", "final": "Final"}
 
-    with open(PARTICIPANTS_FILE, encoding="utf-8") as f:
-        shows = json.load(f)
 
-    # The year is written onto every show document; the app shows it as the active year.
-    year = shows.pop("year", None)
-    if not isinstance(year, int):
-        print(f'Error: {PARTICIPANTS_FILE.name} needs a top-level "year" (e.g. "year": 2026).')
-        return
+class WikiError(Exception):
+    """The Wikipedia article didn't contain what the parser looks for."""
 
-    for show_id, participants in shows.items():
-        if not participants:
-            print(f"  {show_id}: skipped (empty)")
+
+def fetch_wikitext(year):
+    query = urllib.parse.urlencode({
+        "action": "parse", "page": f"Eurovision Song Contest {year}", "prop": "wikitext",
+        "format": "json", "formatversion": "2", "redirects": "1",
+    })
+    req = urllib.request.Request(f"{WIKI_API}?{query}", headers=WIKI_HEADERS)
+    with urllib.request.urlopen(req) as r:
+        data = json.loads(r.read())
+    if "error" in data:
+        raise WikiError(f"Wikipedia: {data['error'].get('info', data['error'])}")
+    return data["parse"]["wikitext"]
+
+
+_HEADING_RE = re.compile(r"^(=+)\s*(.*?)\s*\1\s*$", re.M)
+
+
+def _section(text, title):
+    """Text of the first section headed `title`, up to the next heading of the same or a higher level."""
+    for m in _HEADING_RE.finditer(text):
+        if m.group(2).lower() == title.lower():
+            level = len(m.group(1))
+            end = next((n.start() for n in _HEADING_RE.finditer(text, m.end()) if len(n.group(1)) <= level), len(text))
+            return text[m.end():end]
+    raise WikiError(f'no "{title}" section')
+
+
+def _split_top(s, sep):
+    """Split `s` on `sep` where it's outside {{templates}} and [[links]]."""
+    parts, depth, start, i = [], 0, 0, 0
+    while i < len(s):
+        if s[i:i + 2] in ("{{", "[["):
+            depth += 1
+            i += 2
+        elif s[i:i + 2] in ("}}", "]]"):
+            depth = max(depth - 1, 0)
+            i += 2
+        elif depth == 0 and s.startswith(sep, i):
+            parts.append(s[start:i])
+            i += len(sep)
+            start = i
+        else:
+            i += 1
+    parts.append(s[start:])
+    return parts
+
+
+def _template(body):
+    """Plain text of one {{template}}: the country, language text or abbreviation it shows; '' for footnotes etc."""
+    parts = [p.strip() for p in _split_top(body, "|")]
+    name = parts[0].lower()
+    args = [p for p in parts[1:] if not re.match(r"^[\w-]+\s*=", p)]
+    if name in ("esc", "abbr", "nowrap", "nobr"):
+        return args[0] if args else ""
+    if name == "lang":
+        return args[1] if len(args) > 1 else ""
+    return ""
+
+
+def _clean(s):
+    """Wikitext of one cell → plain text."""
+    s = re.sub(r"<!--.*?-->|<ref[^>]*/>|<ref[^>]*>.*?</ref>", "", s, flags=re.S)
+    s = re.sub(r"<br\s*/?>", " ", s)
+    while (t := re.sub(r"\{\{([^{}]*)\}\}", lambda m: _template(m.group(1)), s)) != s:
+        s = t
+    s = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]|]*)\]\]", r"\1", s)
+    s = re.sub(r"\[https?://\S+\s*([^\]]*)\]", r"\1", s)
+    s = re.sub(r"<[^>]+>|'{2,}", "", s)
+    return " ".join(html.unescape(s).split())
+
+
+def _cell(text):
+    """(attributes, content) of one table cell: `style="…" | content` or just `content`."""
+    parts = _split_top(text, "|")
+    if len(parts) > 1 and ("=" in parts[0] or not parts[0].strip()):
+        return parts[0], "|".join(parts[1:])
+    return "", text
+
+
+def _first_table(text, what):
+    """Rows of the first table in `text`, each a list of (is_header, attributes, content) cells."""
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.lstrip().startswith("{|")), None)
+    if start is None:
+        raise WikiError(f"no table in {what}")
+    rows, row = [], []
+    for line in lines[start + 1:]:
+        s = line.strip()
+        if s.startswith("|}"):
+            break
+        if s.startswith("|-"):
+            if row:
+                rows.append(row)
+            row = []
+        elif s.startswith("|+"):
             continue
-        print(f"  {show_id}: {len(participants)} participant(s), year {year}...", end=" ", flush=True)
-        status = patch(token, f"shows/{show_id}", {"year": year, "participants": participants})
-        print(f"HTTP {status}")
+        elif s.startswith("!"):
+            row += [(True, *_cell(c)) for c in _split_top(s[1:], "!!")]
+        elif s.startswith("|"):
+            row += [(False, *_cell(c)) for c in _split_top(s[1:], "||")]
+        elif row and s:
+            header, attrs, content = row[-1]
+            row[-1] = (header, attrs, f"{content} {s}")
+    if row:
+        rows.append(row)
+    return rows
 
-    print("Done.")
+
+def _is_header_row(row):
+    return all(header for header, _, _ in row)
 
 
-def do_upload_results(token):
-    if not RESULTS_FILE.exists():
-        print(f"Error: {RESULTS_FILE.name} not found.")
-        print(f"Create it at: {RESULTS_FILE}")
-        print('Format: {"year": 2026, "entries": [{"order": 1, "rank": 7, "juryScore": 165, "publicScore": 78}, ...]}')
-        return
+def _int(text):
+    return int(text) if text.isdigit() else None
 
-    with open(RESULTS_FILE, encoding="utf-8") as f:
-        data = json.load(f)
 
-    year    = data["year"]
-    entries = data["entries"]
+# What Wikipedia shows instead of points for a finalist without a score (e.g. the Netherlands,
+# disqualified before the 2024 final).
+_NO_SCORE = ("", "—", "–", "-")
 
-    for entry in entries:
-        order  = entry["order"]
-        status = patch(token, f"results/final/entries/{order}", {
-            "rank":        entry["rank"],
-            "juryScore":   entry["juryScore"],
-            "publicScore": entry["publicScore"],
+
+def _parse_show_table(wikitext, show):
+    """Running-order table of one show: dicts with order, country, artist, song, points and place
+    (points and place are None before the show)."""
+    what = f"the {SHOW_NAMES[show]} table"
+    rows = _first_table(_section(_section(wikitext, "Contest overview"), SHOW_HEADINGS[show]), what)
+    header = next((r for r in rows if _is_header_row(r)), None)
+    if header is None:
+        raise WikiError(f"{what} has no header row")
+    labels = [_clean(c).lower() for _, _, c in header]
+
+    def col(name, required=True):
+        i = next((i for i, label in enumerate(labels) if label.startswith(name)), None)
+        if i is None and required:
+            raise WikiError(f'{what} has no "{name}" column (columns: {", ".join(labels)})')
+        return i
+
+    i_order, i_country, i_artist, i_song = col("r/o"), col("country"), col("artist"), col("song")
+    i_points, i_place = col("points", False), col("place", False)
+    entries = []
+    for row in rows:
+        if _is_header_row(row):
+            continue
+        if len(row) != len(labels):
+            raise WikiError(f"{what}: a row has {len(row)} cells, the header {len(labels)}")
+        cells = [_clean(c) for _, _, c in row]
+        if not cells[i_order].isdigit():
+            raise WikiError(f'{what}: running order "{cells[i_order]}" isn\'t a number')
+        entries.append({
+            "order":   int(cells[i_order]),
+            "country": canonical_country(cells[i_country]),
+            "artist":  cells[i_artist],
+            "song":    cells[i_song].strip('"“”'),
+            "points":  _int(cells[i_points]) if i_points is not None else None,
+            "place":   _int(cells[i_place]) if i_place is not None else None,
         })
-        print(f"  entry {order:2d}: rank={entry['rank']:2d}  jury={entry['juryScore']:4d}  public={entry['publicScore']:4d}  [HTTP {status}]")
+    if not entries:
+        raise WikiError(f"{what} has no rows")
+    return sorted(entries, key=lambda e: e["order"])
 
+
+def _parse_split_results(wikitext):
+    """({country: jury points}, {country: televote points}) from the final's split results table."""
+    what = "the final's split results table"
+    rows = _first_table(_section(_section(wikitext, "Detailed voting results"), "Final"), what)
+    headers = [r for r in rows if _is_header_row(r)]
+    if not headers:
+        raise WikiError(f"{what} has no header row")
+    # The first header row spans groups ("Jury", colspan 2); the second names their columns
+    # ("Country", "Points") under every group cell that isn't two rows tall.
+    labels, open_cols = [], []
+    for _, attrs, content in headers[0]:
+        span = re.search(r'colspan\s*=\s*"?(\d+)', attrs)
+        tall = re.search(r'rowspan\s*=\s*"?[2-9]', attrs)
+        for _ in range(int(span.group(1)) if span else 1):
+            if not tall:
+                open_cols.append(len(labels))
+            labels.append(_clean(content).lower())
+    for i, (_, _, content) in zip(open_cols, headers[1] if len(headers) > 1 else []):
+        labels[i] += " " + _clean(content).lower()
+
+    def col(group, name):
+        i = next((i for i, label in enumerate(labels) if label.startswith(group) and label.endswith(name)), None)
+        if i is None:
+            raise WikiError(f'{what} has no "{group}… {name}" column (columns: {", ".join(labels)})')
+        return i
+
+    scores = []
+    for group in ("jury", "televot"):
+        i_country, i_points = col(group, "country"), col(group, "points")
+        points = {}
+        for row in rows:
+            if _is_header_row(row):
+                continue
+            if len(row) != len(labels):
+                raise WikiError(f"{what}: a row has {len(row)} cells, the header {len(labels)}")
+            country, value = _clean(row[i_country][2]), _clean(row[i_points][2])
+            if value in _NO_SCORE:
+                continue
+            if not value.isdigit():
+                raise WikiError(f'{what}: {group} points "{value}" for {country} aren\'t a number')
+            points[canonical_country(country)] = int(value)
+        scores.append(points)
+    return tuple(scores)
+
+
+# The web version's country tables, read from docs/i18n.js so they never need a copy here.
+
+def js_object(name):
+    """The `const name = {…};` object literal (one line of JSON) in docs/i18n.js."""
+    js = (APP_ROOT / "docs/i18n.js").read_text(encoding="utf-8")
+    return json.loads(re.search(rf"^const {name} = (\{{.*?\}});$", js, re.M).group(1))
+
+
+@functools.cache
+def _country_tables():
+    flags, finnish, centres = js_object("ISO"), js_object("FI_NAMES"), js_object("CENTRES")
+    return {
+        "aliases": js_object("ALIASES"),
+        "flags":   set(flags),
+        "map":     set(centres),
+        # FI_NAMES leaves out names that are the same in Finnish, so a country is known if any
+        # table has it.
+        "known":   set(flags) | set(finnish) | set(centres),
+    }
+
+
+def canonical_country(name):
+    """The name the country tables use (same as canonicalCountry() in i18n.js)."""
+    return _country_tables()["aliases"].get(name.strip(), name.strip())
+
+
+# Checks: each returns a list of failures (which need a confirmation to upload anyway);
+# check_participants also returns warnings, which are only printed.
+
+def _numbering_problem(numbers):
+    """What's wrong with `numbers` as 1…N (N = how many there are), or None."""
+    missing = sorted(set(range(1, len(numbers) + 1)) - set(numbers))
+    repeated = sorted({n for n in numbers if numbers.count(n) > 1})
+    if not missing and not repeated:
+        return None
+    return (f"isn't 1–{len(numbers)}: " + (f"missing {missing}" if missing else "")
+            + (", " if missing and repeated else "") + (f"repeated {repeated}" if repeated else ""))
+
+
+def check_participants(rows):
+    tables = _country_tables()
+    fails, warns = [], []
+    if problem := _numbering_problem([r["order"] for r in rows]):
+        fails.append(f"the running order {problem}")
+    countries = [canonical_country(r["country"]) for r in rows]
+    if dupes := sorted({c for c in countries if countries.count(c) > 1}):
+        fails.append(f"listed more than once: {', '.join(dupes)}")
+    for r, country in zip(rows, countries):
+        if not r["artist"] or not r["song"]:
+            fails.append(f"{country}: the artist or song is empty")
+        if country not in tables["known"]:
+            fails.append(f"{country}: unknown country, not in the country tables (docs/i18n.js); "
+                         "add it there or fix the name")
+            continue
+        if country not in tables["flags"]:
+            warns.append(f"{country}: no flag emoji, the app shows a white flag")
+        if country not in tables["map"]:
+            warns.append(f"{country}: not on the Aftershow map")
+    return fails, warns
+
+
+def _total(entry):
+    return entry["juryScore"] + entry["publicScore"]
+
+
+def check_results(entries, finalists):
+    """`finalists` is {running order: country} of the final's participants."""
+    fails = []
+    orders = [e["order"] for e in entries]
+    if missing := sorted(finalists.keys() - set(orders)):
+        fails.append("no result for " + ", ".join(f"{finalists[o]} ({o})" for o in missing))
+    if extra := sorted(set(orders) - finalists.keys()):
+        fails.append(f"results for running orders that aren't in the final: {extra}")
+    if dupes := sorted({o for o in orders if orders.count(o) > 1}):
+        fails.append(f"more than one result for running order {dupes}")
+    for e in entries:
+        finalist = finalists.get(e["order"])
+        if finalist and "country" in e and canonical_country(e["country"]) != canonical_country(finalist):
+            fails.append(f"running order {e['order']} is {finalist} in the final, {e['country']} in the results")
+    if problem := _numbering_problem([e["rank"] for e in entries]):
+        fails.append(f"the ranking {problem}")
+
+    def name(e):
+        return finalists.get(e["order"]) or e.get("country", f"running order {e['order']}")
+
+    by_rank = sorted(entries, key=lambda e: e["rank"])
+    for better, worse in zip(by_rank, by_rank[1:]):
+        if _total(better) < _total(worse):
+            fails.append(f"rank {better['rank']} {name(better)} ({_total(better)} points) has fewer points than "
+                         f"rank {worse['rank']} {name(worse)} ({_total(worse)})")
+    for key, label in (("juryScore", "jury"), ("publicScore", "televote")):
+        total = sum(e[key] for e in entries)
+        if total % POINTS_PER_VOTE:
+            fails.append(f"the {label} points add up to {total}, not a multiple of {POINTS_PER_VOTE}: "
+                         "a score is missing or mistyped")
+    return fails
+
+
+def _print_checks(fails, warns=()):
+    print("\nChecks:")
+    for w in warns:
+        print(f"  warning: {w}")
+    for f in fails:
+        print(f"  FAILED:  {f}")
+    if not fails:
+        print("  All checks passed.")
+
+
+# Previews
+
+def print_participants(show, year, rows):
+    print(f"\nThe {year} {SHOW_NAMES[show]}: {len(rows)} participants")
+    for r in sorted(rows, key=lambda r: r["order"]):
+        print(f"  {r['order']:>2}  {r['country']:<22} {r['artist']} – {r['song']}")
+
+
+def print_results(year, entries, names):
+    """`names` is {running order: country}."""
+    print(f"\nResults of the {year} final, by rank")
+    print(f"  {'rank':>4}  {'country':<22} {'R/O':>3} {'jury':>5} {'tele':>5} {'total':>5}")
+    for e in sorted(entries, key=lambda e: e["rank"]):
+        print(f"  {e['rank']:>4}  {names.get(e['order'], '?'):<22} {e['order']:>3} "
+              f"{e['juryScore']:>5} {e['publicScore']:>5} {_total(e):>5}")
+    for key, label in (("juryScore", "Jury points:    "), ("publicScore", "Televote points:")):
+        total = sum(e[key] for e in entries)
+        votes, rest = divmod(total, POINTS_PER_VOTE)
+        print(f"  {label} {total} = {votes} × {POINTS_PER_VOTE}" if not rest
+              else f"  {label} {total}, not a multiple of {POINTS_PER_VOTE}")
+    print("  (televotes include Rest of the World)")
+
+
+def _diff_participants(old_year, old, year, new):
+    if not old:
+        return ["the show has no participants there yet"]
+    lines = [f"year {old_year} → {year}"] if old_year != year else []
+    old_by, new_by = {r["order"]: r for r in old}, {r["order"]: r for r in new}
+    for order in sorted(old_by.keys() | new_by.keys()):
+        a, b = old_by.get(order), new_by.get(order)
+        if a is None:
+            lines.append(f"+ {order:>2} {b['country']}")
+        elif b is None:
+            lines.append(f"- {order:>2} {a['country']}")
+        else:
+            lines += [f"~ {order:>2} {key}: {a.get(key)} → {b.get(key)}"
+                      for key in ("country", "artist", "song") if a.get(key) != b.get(key)]
+    return lines or ["no changes"]
+
+
+# Files: one row per line, columns aligned, so they're easy to read and diff.
+
+def _json_block(key, rows, last):
+    end = "" if last else ","
+    if not rows:
+        return [f'  "{key}": []{end}']
+    keys = list(rows[0])
+    cells = [[f'"{k}": {json.dumps(r[k], ensure_ascii=False)}' for k in keys] for r in rows]
+    widths = [max(len(c[i]) + 1 for c in cells) for i in range(len(keys) - 1)]
+    lines = ["{" + " ".join([(c[i] + ",").ljust(widths[i]) for i in range(len(keys) - 1)] + [c[-1]]) + "}"
+             for c in cells]
+    return [f'  "{key}": ['] + [f"    {line}," for line in lines[:-1]] + [f"    {lines[-1]}", f"  ]{end}"]
+
+
+def _read_json(path):
+    """Contents of a JSON file, or None if it's missing or empty."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    return json.loads(text) if text.strip() else None
+
+
+def _read_participants():
+    return _read_json(PARTICIPANTS_FILE) or {"year": None, **{s: [] for s in SHOW_IDS}}
+
+
+def _write_participants(show, year, rows):
+    """Replace one show in participants.json. A new year empties the other shows (they're last year's)."""
+    data = _read_participants()
+    if data["year"] != year:
+        data = {"year": year, **{s: [] for s in data if s != "year"}}
+    data[show] = [{k: r[k] for k in ("order", "country", "artist", "song")} for r in rows]
+    shows = [s for s in data if s != "year"]
+    lines = ["{", f'  "year": {year},']
+    for i, s in enumerate(shows):
+        lines += _json_block(s, data[s], i == len(shows) - 1)
+    PARTICIPANTS_FILE.write_text("\n".join(lines + ["}"]) + "\n", encoding="utf-8")
+
+
+def _write_results(year, entries):
+    lines = ["{", f'  "year": {year},', *_json_block("entries", entries, True), "}"]
+    RESULTS_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# Fetch / paste → file
+
+def fetch_participants(show, year, preview=True):
+    """Fetch one show's running order from Wikipedia into participants.json. Returns True if saved."""
+    print(f"Fetching the {year} {SHOW_NAMES[show]} from Wikipedia...")
+    try:
+        rows = _parse_show_table(fetch_wikitext(year), show)
+    except (WikiError, urllib.error.URLError) as e:
+        print(f"Error: {e}")
+        return False
+    _write_participants(show, year, rows)
+    print(f"Saved to {PARTICIPANTS_FILE.name}.")
+    if preview:
+        rows = _read_participants()[show]
+        print_participants(show, year, rows)
+        _print_checks(*check_participants(rows))
+    return True
+
+
+def _final_orders(year):
+    """({country: running order}, failures) of the final in participants.json, for matching results to it."""
+    data = _read_participants()
+    if data["year"] != year:
+        return {}, [f"{PARTICIPANTS_FILE.name} is for {data['year']}, not {year}: fetch the {year} final first"]
+    if not data["final"]:
+        return {}, [f"{PARTICIPANTS_FILE.name} has no final: fetch it first"]
+    return {canonical_country(p["country"]): p["order"] for p in data["final"]}, []
+
+
+def _save_results(year, entries, fails, preview):
+    entries.sort(key=lambda e: e["order"])
+    _write_results(year, entries)
+    print(f"Saved to {RESULTS_FILE.name}.")
+    if preview:
+        names = {e["order"]: e["country"] for e in entries}
+        orders, _ = _final_orders(year)
+        finalists = {o: c for c, o in orders.items()} or names
+        print_results(year, entries, names)
+        _print_checks(fails + check_results(entries, finalists))
+
+
+def fetch_results(year, preview=True):
+    """Fetch the final's results from Wikipedia into results.json. Returns True if saved."""
+    print(f"Fetching the {year} final's results from Wikipedia...")
+    try:
+        wikitext = fetch_wikitext(year)
+        final = _parse_show_table(wikitext, "final")
+        jury, televote = _parse_split_results(wikitext)
+    except (WikiError, urllib.error.URLError) as e:
+        print(f"Error: {e}")
+        return False
+    if all(r["place"] is None for r in final):
+        print("Error: the final's table on Wikipedia has no places yet.")
+        return False
+    orders, fails = _final_orders(year)
+    entries = []
+    for r in final:
+        country = r["country"]
+        if r["place"] is None or r["points"] is None:
+            fails.append(f"{country} has no points or place on Wikipedia, so it has no result")
+            continue
+        if country not in jury or country not in televote:
+            print(f"Error: {country} is missing from the split results table.")
+            return False
+        order = orders.get(country, r["order"])
+        if orders and country not in orders:
+            fails.append(f"{country} isn't in the final in {PARTICIPANTS_FILE.name}")
+        elif order != r["order"]:
+            fails.append(f"{country}: running order {order} in {PARTICIPANTS_FILE.name}, {r['order']} on Wikipedia")
+        if jury[country] + televote[country] != r["points"]:
+            fails.append(f"{country}: jury {jury[country]} + televote {televote[country]} isn't "
+                         f"the total of {r['points']} on Wikipedia")
+        entries.append({"order": order, "country": country, "rank": r["place"],
+                        "juryScore": jury[country], "publicScore": televote[country]})
+    _save_results(year, entries, fails, preview)
+    return True
+
+
+def _read_pasted_rows():
+    """Lines pasted into the terminal, split into cells (tabs, or else runs of 2+ spaces)."""
+    print("Paste the table, then type END on a line of its own:")
+    rows = []
+    while (line := _input_safe()).strip() != "END":
+        cells = line.split("\t") if "\t" in line else re.split(r"\s{2,}", line)
+        rows.append([c.strip() for c in cells if c.strip()])
+    return rows
+
+
+def _find_country(cells):
+    """(index, name) of the first cell that is a known country (flag emoji and [a] footnotes ignored)."""
+    for i, cell in enumerate(cells):
+        name = canonical_country(re.sub(r"\[\w+\]$", "", re.sub(r"^\W+", "", cell)))
+        if name in _country_tables()["known"]:
+            return i, name
+    return None, None
+
+
+def paste_participants(show, year, preview=True):
+    """Running order from a pasted table: the country, then artist and song in the next cells;
+    the running order is a number before the country, or else the line's position."""
+    rows = []
+    for cells in _read_pasted_rows():
+        i, country = _find_country(cells)
+        if i is None:
+            continue
+        numbers = [c for c in cells[:i] if c.isdigit()]
+        texts = [c for c in cells[i + 1:] if not c.isdigit()]
+        if len(texts) < 2:
+            print(f"Skipped, no artist and song after the country: {' | '.join(cells)}")
+            continue
+        rows.append({"order": int(numbers[0]) if numbers else len(rows) + 1, "country": country,
+                     "artist": texts[0], "song": texts[1].strip('"“”')})
+    if not rows:
+        print("No lines with a known country name.")
+        return False
+    _write_participants(show, year, sorted(rows, key=lambda r: r["order"]))
+    print(f"Saved to {PARTICIPANTS_FILE.name}.")
+    if preview:
+        print_participants(show, year, rows)
+        _print_checks(*check_participants(rows))
+    return True
+
+
+def paste_results(preview=True):
+    """Results from a pasted table: each line has a country and numbers; the user says which
+    numbers are the rank, jury and televote points. Running orders come from the final in participants.json."""
+    year = _read_participants()["year"]
+    orders, fails = _final_orders(year)
+    if fails:
+        print(f"Error: {fails[0]}")
+        return False
+    lines = []
+    for cells in _read_pasted_rows():
+        i, country = _find_country(cells)
+        if i is not None:
+            lines.append((country, [int(c) for j, c in enumerate(cells) if j != i and c.isdigit()]))
+    if not lines:
+        print("No lines with a known country name.")
+        return False
+    country, numbers = lines[0]
+    print(f"\nNumbers on the first line ({country}): " + "  ".join(f"{i}) {n}" for i, n in enumerate(numbers, 1)))
+    picks = _input_safe("Which are the rank, jury and televote points? Three positions, e.g. 1 3 4: ").split()
+    if len(picks) != 3 or not all(p.isdigit() and 1 <= int(p) <= len(numbers) for p in picks):
+        print("Cancelled: that isn't three positions from the list.")
+        return False
+    i_rank, i_jury, i_tele = (int(p) - 1 for p in picks)
+    entries = []
+    for country, numbers in lines:
+        if len(numbers) <= max(i_rank, i_jury, i_tele):
+            print(f"Skipped, not enough numbers: {country} {numbers}")
+        elif country not in orders:
+            print(f"Skipped, not in the final in {PARTICIPANTS_FILE.name}: {country}")
+        else:
+            entries.append({"order": orders[country], "country": country, "rank": numbers[i_rank],
+                            "juryScore": numbers[i_jury], "publicScore": numbers[i_tele]})
+    _save_results(year, entries, [], preview)
+    return True
+
+
+# File → Firestore
+
+def _env_name():
+    return "PRODUCTION" if _production else "test"
+
+
+def _ok_to_upload(fails, ask, force):
+    if ask:
+        if fails:
+            return confirm(f"\nSome checks failed. Press Y to upload to the {_env_name()} database anyway "
+                           "(anything else cancels): ")
+        return confirm(f"\nPress Y to upload to the {_env_name()} database (anything else cancels): ")
+    if fails and not force:
+        print("\nNot uploaded: some checks failed. Run again with --force to upload anyway.")
+        return False
+    return True
+
+
+def _firestore_show(token, show):
+    """(year, participants) of a show in Firestore; (None, []) if it doesn't exist."""
+    doc = get_doc(token, f"shows/{show}") or {}
+    fields = {k: from_fs(v) for k, v in doc.get("fields", {}).items()}
+    return fields.get("year"), fields.get("participants", [])
+
+
+def upload_participants(token, show, ask=True, force=False):
+    """Upload one show from participants.json. Returns True if uploaded."""
+    data = _read_participants()
+    year, rows = data["year"], data.get(show) or []
+    if not rows:
+        print(f"{PARTICIPANTS_FILE.name} has no participants for the {SHOW_NAMES[show]}.")
+        return False
+    print_participants(show, year, rows)
+    fails, warns = check_participants(rows)
+    _print_checks(fails, warns)
+    print(f"\nChanges compared to the {_env_name()} database:")
+    for line in _diff_participants(*_firestore_show(token, show), year, rows):
+        print(f"  {line}")
+    if not _ok_to_upload(fails, ask, force):
+        return False
+    # The year is written onto every show document; the app shows it as the active year.
+    status = patch(token, f"shows/{show}", {"year": year, "participants": rows})
+    print(f"Uploaded shows/{show} to the {_env_name()} database: HTTP {status}")
+    return True
+
+
+def upload_results(token, ask=True, force=False):
+    """Upload results.json, checked against the final in Firestore. Returns True if uploaded."""
+    if not (data := _read_json(RESULTS_FILE)):
+        print(f"{RESULTS_FILE.name} is missing or empty: fetch or paste the results first.")
+        return False
+    year, entries = data["year"], data["entries"]
+    final_year, final = _firestore_show(token, "final")
+    finalists = {p["order"]: p["country"] for p in final}
+    print_results(year, entries, {**{e["order"]: e.get("country", "?") for e in entries}, **finalists})
+    fails = check_results(entries, finalists)
+    if not final:
+        fails.insert(0, f"the {_env_name()} database has no participants for the final")
+    elif final_year != year:
+        fails.insert(0, f"the final in the {_env_name()} database is for {final_year or 'no year'}, "
+                        f"the results for {year}")
+    _print_checks(fails)
+
+    current = (get_doc(token, "results/final") or {}).get("fields", {})
+    existing = {int(_doc_id(d)) for d in list_collection(token, "results/final/entries") if "fields" in d}
+    stale = sorted(existing - {e["order"] for e in entries})
+    has = f"results for {from_fs(current['year'])}" if "year" in current else "no results"
+    print(f"\nThe {_env_name()} database has {has} ({len(existing)} entries).")
+    if stale:
+        print(f"Entries {stale} aren't in {RESULTS_FILE.name} and will be deleted.")
+    if not _ok_to_upload(fails, ask, force):
+        return False
+
+    for e in entries:
+        patch(token, f"results/final/entries/{e['order']}",
+              {"rank": e["rank"], "juryScore": e["juryScore"], "publicScore": e["publicScore"]})
+    for order in stale:
+        delete_doc(token, f"results/final/entries/{order}")
     # Write the parent document last so the app's Firestore listener only fires
     # once all entries are already in the database.
     status = patch(token, "results/final", {"year": year})
-    print(f"  results/final (year={year}): HTTP {status}")
+    print(f"Uploaded {len(entries)} entries and results/final to the {_env_name()} database: HTTP {status}")
+    return True
 
-    print("Done.")
+
+def _ask_show():
+    print("  1) Semi-final 1   2) Semi-final 2   3) Final")
+    return {"1": "semi1", "2": "semi2", "3": "final"}.get(_input_safe("Show: ").strip())
+
+
+def _ask_year():
+    default = datetime.now().year
+    text = _input_safe(f"Year [{default}]: ").strip()
+    return default if not text else int(text) if text.isdigit() else None
+
+
+def menu_participants(token):
+    while True:
+        print_menu_title("Participants")
+        print("  1) Fetch from Wikipedia")
+        print("  2) Paste a table")
+        print(f"  3) Upload from {PARTICIPANTS_FILE.name}")
+        print("\n  Enter = Back")
+        choice = _input_safe("\nChoice: ").strip()
+        if not choice:
+            return
+        if choice not in ("1", "2", "3") or not (show := _ask_show()):
+            continue
+        if choice in ("1", "2"):
+            if (year := _ask_year()) is None:
+                continue
+            saved = fetch_participants(show, year, False) if choice == "1" else paste_participants(show, year, False)
+            if not saved:
+                continue
+        upload_participants(token, show)
+
+
+def menu_results(token):
+    while True:
+        print_menu_title("Results (final)")
+        print("  1) Fetch from Wikipedia")
+        print("  2) Paste a table")
+        print(f"  3) Upload from {RESULTS_FILE.name}")
+        print("\n  Enter = Back")
+        choice = _input_safe("\nChoice: ").strip()
+        if choice == "1":
+            if (year := _ask_year()) is None or not fetch_results(year, False):
+                continue
+        elif choice == "2":
+            if not paste_results(False):
+                continue
+        elif choice != "3":
+            if not choice:
+                return
+            continue
+        upload_results(token)
 
 
 def do_create_demo_room(token):
@@ -805,7 +1538,7 @@ def do_create_demo_room(token):
         uid, name = m["uid"], m["username"]
         status = patch(token, f"rooms/{room}/members/{uid}", {"username": name, "joinedAt": _DEMO_NOW_TS})
         print(f"  Member {name} ({uid})  [HTTP {status}]")
-        status = patch(token, f"rooms/{room}/usernames/{name.lower()}", {"uid": uid})
+        status = patch(token, f"rooms/{room}/usernames/{name.lower()}", {"memberId": uid})
         print(f"  Username lock '{name.lower()}'  [HTTP {status}]")
 
     all_uids = [m["uid"] for m in _DEMO_MEMBERS]
@@ -1100,12 +1833,13 @@ def menu_database(token):
         print_menu_title("Database maintenance")
         print("  1) Backup Firestore (whole database, production and test)")
         print("  2) Restore Firestore from backup (whole database)")
-        print("  3) Upload participants")
-        print("  4) Upload results")
+        print("  3) Participants (fetch from Wikipedia, paste, upload)")
+        print("  4) Results (fetch from Wikipedia, paste, upload)")
         print(f"  5) Create demo room ({_DEMO_ROOM_CODE})")
         print("  6) Rename / restore shows and results")
         print("  7) Purge stale anonymous Auth users (90+ days)")
         print("  8) Copy production data to test")
+        print("  9) Creator code (the password for making rooms: show, rotate)")
         print("\n  Enter = Back")
         choice = _input_safe("\nChoice: ").strip()
         if not choice:
@@ -1117,9 +1851,9 @@ def menu_database(token):
             with _whole_database():
                 do_restore(token)
         elif choice == "3":
-            do_upload_participants(token)
+            menu_participants(token)
         elif choice == "4":
-            do_upload_results(token)
+            menu_results(token)
         elif choice == "5":
             print(f"\nCreate demo room {_DEMO_ROOM_CODE} with fixed members and randomly generated votes/guesses/comments (overwrites existing data).")
             if confirm():
@@ -1130,6 +1864,8 @@ def menu_database(token):
             purge_stale_auth_users(token)
         elif choice == "8":
             do_copy_production_to_test(token)
+        elif choice == "9":
+            menu_creator_code(token)
 
 
 def _menu_room_manage(token):
@@ -1151,7 +1887,7 @@ def _menu_room_manage(token):
             if members:
                 print("Members:")
                 for i, m in enumerate(members, 1):
-                    print(f"  {i}) {m['username']}  (uid: {m['uid']})  {presence_label(m['lastSeenAt'])}")
+                    print(f"  {i}) {m['username']}  (member ID: {m['member_id']})  {presence_label(m['lastSeenAt'])}")
             else:
                 print("Members: (none)")
 
@@ -1182,9 +1918,9 @@ def _menu_room_manage(token):
                     print("Invalid selection.")
                     continue
                 m = members[idx]
-                print(f"\nDelete {m['username']} (uid: {m['uid']}) and all their votes/comments/guesses?")
+                print(f"\nDelete {m['username']} (member ID: {m['member_id']}) and all their votes/comments/guesses?")
                 if confirm():
-                    delete_member(token, room_code, m["uid"], m["username"])
+                    delete_member(token, room_code, m["member_id"], m["username"])
                     members.pop(idx)
                     print("Done.")
                     _print_members()
@@ -1249,7 +1985,52 @@ def main():
                 _production = confirm("Press Y to switch to PRODUCTION (anything else cancels): ")
 
 
+def cli(argv):
+    """Non-interactive fetch / upload (used by the GitHub Actions workflow). Returns the exit code."""
+    global _production
+    parser = argparse.ArgumentParser(
+        prog="admin.py",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Without arguments: the interactive menu.",
+        epilog="""\
+Two steps: fetch (Wikipedia → participants.json / results.json), then upload (file → Firestore).
+Every fetch and upload prints a preview and runs checks; upload refuses on failed checks unless --force.
+Upload goes to the test database unless --prod.
+
+examples:
+  admin.py fetch participants --show final --year 2027
+  admin.py upload participants --show final
+  admin.py fetch results
+  admin.py upload results --prod
+
+admin.py fetch -h / admin.py upload -h show each command's options.""",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    fetch = commands.add_parser("fetch", help="Wikipedia → participants.json / results.json")
+    upload = commands.add_parser("upload", help="participants.json / results.json → Firestore (test unless --prod)")
+    for p in (fetch, upload):
+        p.add_argument("kind", choices=["participants", "results"])
+        p.add_argument("--show", choices=SHOW_IDS, help="the show (participants only)")
+    fetch.add_argument("--year", type=int, default=datetime.now().year, help="default: this year")
+    upload.add_argument("--prod", action="store_true", help="upload to production (default: the test database)")
+    upload.add_argument("--force", action="store_true", help="upload even if checks fail")
+    args = parser.parse_args(argv)
+    if args.kind == "participants" and not args.show:
+        parser.error("participants need --show")
+
+    if args.command == "fetch":
+        ok = fetch_participants(args.show, args.year) if args.kind == "participants" else fetch_results(args.year)
+    else:
+        _production = args.prod
+        token = get_token()
+        ok = (upload_participants(token, args.show, ask=False, force=args.force) if args.kind == "participants"
+              else upload_results(token, ask=False, force=args.force))
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        sys.exit(cli(sys.argv[1:]))
     try:
         main()
     except KeyboardInterrupt:

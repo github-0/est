@@ -1,0 +1,26 @@
+/* Maintenance screen (MaintenanceScreen.kt). */
+/* Material 3 TopAppBar: surface colour, titleLarge (20 sp ExtraBold, 1 sp spacing). Spacing below in dp from the app. */
+.top-bar{display:flex;align-items:center;gap:4px;height:64px;padding:0 4px;background:var(--surface);}
+.top-bar h1{font-size:1.25rem;font-weight:800;letter-spacing:1px;}
+.maint-body{padding:0 16px;display:flex;flex-direction:column;}
+.maint-body h2{font-size:1.25rem;font-weight:700;letter-spacing:1px;margin:0 0 12px;}
+.maint-section-head{display:flex;align-items:center;justify-content:space-between;padding:16px 0 4px;}
+.maint-section-head h2{margin:0;}
+.maint-body .switch-title{font-size:1rem;}
+.status-row,.kv{display:flex;align-items:center;gap:12px;padding:4px 0;}
+.status-row .k,.kv .k{flex:1;color:var(--outline);font-size:.875rem;}
+.kv{flex-direction:column;align-items:flex-start;gap:2px;padding-top:12px;}
+.kv code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.75rem;color:var(--on-surface-var);word-break:break-all;}
+.status-row .v{flex:1;display:flex;align-items:center;gap:6px;}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--outline);}
+.dot.online{background:#4CAF50;}
+.dot.offline{background:var(--error);}
+.maint-body hr{border:none;border-top:1px solid var(--outline-var);margin:24px 0;}
+.maint-body .switch-row{padding-bottom:16px;}
+/* The status table sits in 4 dp of vertical padding. */
+.maint-section-head + .status-row{margin-top:4px;}
+.maint-body .kv + hr{margin-top:28px;}
+/* The three Maintenance dialogs keep AlertDialog's default title: headlineSmall (24 sp Bold, no spacing). */
+.dlg.m-dlg .dlg-title{font-size:1.5rem;font-weight:700;letter-spacing:0;}
+.dlg.m-dlg .ofield.plain input{padding:16px;}
+.tool-row{display:flex;align-items:center;gap:12px;}

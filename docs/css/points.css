@@ -1,0 +1,222 @@
+/* Voting tab: the board and the point picker. */
+/* Phone sizes are the app's (PointsScreen.kt): # 28 dp, flag 44 dp, scores 52 dp, 14 sp text, 12 dp cell padding,
+   the board edge to edge. From 600 px (no app layout to copy) it sits in a card with the country names. */
+/* --rank-w includes the rows' 4 dp start inset. */
+.screen-points{--rank-w:32px;--country-w:44px;--score-w:52px;--row-alt:#12102A;--header:#1A1833;--own:#9666FF;}
+@media(min-width:600px){ .screen-points{--country-w:200px;padding-top:12px;} .board{border-radius:16px;overflow:hidden;border:1px solid var(--outline-var);margin:0 12px;} }
+/* Like the app's Column(banner, header, LazyColumn): the screen is one viewport tall and only the
+   table scrolls, so the banner and the header row stay in place (phone sizes; desktop below). */
+.screen-points{height:100dvh;min-height:0;padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom));display:flex;flex-direction:column;}
+.screen-points .board-host,.screen-points .board{flex:1;min-height:0;display:flex;flex-direction:column;}
+.voting-banner{background:linear-gradient(180deg,rgba(30,10,62,.5),transparent);}
+.voting-banner .row{padding:8px 16px;font-weight:700;font-size:.875rem;letter-spacing:.3em;text-transform:uppercase;}
+.grad{background:var(--brand);-webkit-background-clip:text;background-clip:text;color:transparent;}
+.progress{height:2px;background:rgba(255,255,255,.08);}
+/* Full-width gradient revealed up to the scored fraction, like the app's banner line. */
+.progress i{display:block;height:100%;background:var(--brand);}
+
+.table-wrap{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;}
+/* From 600 px (a desktop window) the board is as wide as its table, however many members, and the page
+   scrolls rather than the table, like Summary; the header row sticks to the window's top. overflow:clip
+   (unlike hidden) keeps the rounded corners without making the board a scroll box, which would stop the
+   sticky header and columns following the window. */
+@media(min-width:600px){
+  .screen-points{height:auto;min-height:100dvh;max-width:none;width:max-content;min-width:600px;}
+  .screen-points .board{overflow:clip;}
+  .screen-points .table-wrap{overflow:visible;}
+  /* The banner sticks to the window's top too (opaque, over the rows), the header row right below it: 36 px,
+     the row's 8 + 18 + 8 (its line height fixed at the font's natural 18 px) and the 2 px progress line. */
+  .screen-points:not(.too-wide) .voting-banner{position:sticky;top:0;z-index:4;
+    background:linear-gradient(180deg,rgba(30,10,62,.5),transparent),var(--bg);}
+  .screen-points:not(.too-wide) .voting-banner .row{line-height:18px;}
+  .screen-points:not(.too-wide) .grid thead th{top:36px;}
+  /* A table wider than the window (.too-wide, set by points.js): the board fits the window and the list scrolls
+     inside it both ways, as on the phone, so the banner and the board's frame stay put when it scrolls sideways;
+     the header row sticks to the board's top. */
+  .screen-points.too-wide{height:100dvh;min-height:0;width:auto;min-width:0;}
+  .screen-points.too-wide .board{overflow:hidden;margin-bottom:12px;}
+  .screen-points.too-wide .table-wrap{overflow:auto;}
+}
+/* Fixed column widths packed to the left (the app's 28 + 44 + 52 dp each, never stretched); past the
+   screen's width the member columns scroll sideways under the sticky # / flag / own columns. */
+table.grid{border-collapse:collapse;table-layout:fixed;width:calc(var(--rank-w) + var(--country-w) + var(--n,1) * var(--score-w));}
+.grid .col-rank{width:var(--rank-w);}
+.grid .col-country{width:var(--country-w);}
+.grid .col-score{width:var(--score-w);}
+.grid thead th{position:sticky;top:0;z-index:2;}
+.grid thead .c-rank,.grid thead .c-own{z-index:3;}
+.grid th,.grid td{text-align:center;padding:12px 4px;font-size:.875rem;font-variant-numeric:tabular-nums;}
+@media(min-width:600px){ .grid th:last-child,.grid td:last-child{padding-right:24px;} }
+.grid thead th{background:var(--header);color:var(--on-surface-var);font-weight:700;padding:10px 4px;border-bottom:2px solid var(--outline-var);}
+/* Each sticky header cell is drawn on its own; where two meet between device pixels (zoom, centred board) their
+   smoothed edges let the page show through as a thin dark line. A 2 px strip of the cell's colour across the
+   boundary (under the next cell's edge) fills it. */
+.grid thead th::after{content:"";position:absolute;top:0;bottom:0;right:-1px;width:2px;background:var(--header);}
+.grid thead th:last-child::after{display:none;}
+.grid tbody tr{background:var(--bg);cursor:pointer;}
+.grid tbody tr:nth-child(even){background:var(--row-alt);}
+/* Mouse only: on a touch screen :hover sticks to the tapped row. */
+@media(hover:hover){ .grid tbody tr:hover{background:#1c1838;} }
+.grid tbody tr:focus-visible{outline:2px solid var(--primary);outline-offset:-2px;}
+.grid tbody td{border-bottom:1px solid rgba(46,40,80,.5);}
+.grid .c-rank,.grid .c-country,.grid .c-own{position:sticky;background:inherit;z-index:1;}
+.grid thead .c-rank,.grid thead .c-country,.grid thead .c-own{background:var(--header);}
+.grid .c-rank{left:0;text-align:right;padding-right:0;}
+/* "#" centred over the rank and flag (72 dp after the 4 dp inset). */
+.grid thead .c-hash{text-align:center;padding-left:8px;}
+/* One shade fading out from the row's start to 45 % into the own column, like the app's row
+   drawBehind: each sticky cell draws its slice of the same gradient. */
+.grid tbody .c-rank,.grid tbody .c-country,.grid tbody .c-own{background-image:linear-gradient(90deg,rgba(0,0,0,.6),transparent);
+  background-size:calc(var(--rank-w) + var(--country-w) + var(--score-w) * .45) 100%;background-repeat:no-repeat;}
+.grid tbody .c-country{background-position:calc(-1 * var(--rank-w)) 0;}
+.grid tbody .c-own{background-position:calc(-1 * (var(--rank-w) + var(--country-w))) 0;}
+.grid .c-country{left:var(--rank-w);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+@media(min-width:600px){ .grid .c-country{text-align:left;padding-left:10px;} }
+.grid .c-own{left:calc(var(--rank-w) + var(--country-w));}
+.grid .flag{vertical-align:middle;}
+.grid .cname{display:none;margin-left:8px;font-weight:600;vertical-align:middle;}
+@media(min-width:600px){ .grid .cname{display:inline;} }
+/* Shadow blurRadius 20 device px = 7.6 dp on the test phone. */
+.grid th.own{color:var(--own);text-shadow:0 0 7.6px var(--own);font-weight:700;}
+.grid td.own{color:var(--own);font-weight:700;}
+.grid td.empty{color:rgba(184,176,216,.15);}
+.grid td.locked{color:rgba(184,176,216,.45);}
+.grid td.locked svg{width:13px;height:13px;fill:currentColor;display:inline-block;vertical-align:middle;}
+.grid td span.v{display:inline-block;min-width:2ch;}
+/* Score and medal dot as one group, so the dot sits just left of the score without moving it. */
+.grid td .cell{position:relative;display:inline-flex;align-items:center;justify-content:center;}
+.medal-dot{position:absolute;right:calc(100% + 4px);width:7px;height:7px;border-radius:50%;}
+/* New score or lock: a purple disc behind it fading out over 1 s (resumed after a redraw via --flash-delay). */
+.grid td.flash .cell::before{content:"";position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
+  background:rgba(150,102,255,.55);opacity:0;z-index:-1;animation:flash 1s cubic-bezier(.4,0,.2,1) var(--flash-delay,0ms) both;}
+.grid td.flash{isolation:isolate;}
+@keyframes flash{from{opacity:1;}to{opacity:0;}}
+/* Unread comments on the flag: a small glowing cyan count in its top-right corner. */
+.flag-wrap{position:relative;display:inline-block;}
+.unread-badge{position:absolute;top:-6px;right:-10px;background:var(--comment);color:#04232A;font-size:.53rem;font-weight:800;
+  border-radius:7px;padding:0 4px;line-height:1.45;box-shadow:0 0 6px var(--comment);}
+/* Room under the list for the feed handle (the LazyColumn's bottom contentPadding). */
+.screen-points.has-feed .table-wrap{padding-bottom:64px;}
+/* With a mouse in a narrow window the room goes below the list instead, so the list's sideways scrollbar (at its
+   bottom edge) stays clear of the handle rather than hiding under it. */
+@media(max-width:599.98px) and (hover:hover) and (pointer:fine){
+  .screen-points.has-feed .table-wrap{padding-bottom:0;margin-bottom:64px;}
+}
+/* Likewise a too-wide board in a wide window ends above the handle, its bottom edge and scrollbars in view. */
+@media(min-width:600px){
+  .screen-points.too-wide.has-feed .table-wrap{padding-bottom:0;}
+  .screen-points.too-wide.has-feed .board{margin-bottom:64px;}
+}
+
+/* Point picker: phone-sized on a wide window too (its chips are square, so a wider dialog only grows them);
+   the cap leaves every phone up to 451 px wide at the usual dialog width. */
+dialog.dlg.picker{width:clamp(280px,calc(100vw - 91px),360px);}
+.dlg.picker .dlg-panel{background:var(--surface-var);gap:0;padding:24px 24px 12px;}
+.dlg.picker .dlg-body{color:var(--on-surface);gap:0;}
+/* Text on the picker's surfaceVariant takes onSurfaceVariant, as in the app (titleLarge: 20 sp, extra bold, 1 sp spacing). */
+.p-title{display:flex;align-items:center;justify-content:center;font-size:1.25rem;font-weight:800;letter-spacing:1px;color:var(--on-surface-var);}
+/* "$flag " at 33 sp: the trailing space is the gap, as in the app. */
+.p-title .flag{font-size:2.0625rem;letter-spacing:0;white-space:pre;}
+.p-song{display:flex;justify-content:center;align-items:center;gap:4px;color:var(--on-surface-var);font-weight:500;font-size:.875rem;margin-top:3px;}
+.p-song .note{width:14px;height:14px;flex:none;fill:currentColor;}
+.p-song .marquee{overflow:hidden;white-space:nowrap;min-width:0;}
+.p-song .marquee>span{display:inline-block;}
+/* 15 dp below the song line, 13 dp below the title when there is none. */
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:13px 12px 16px;}
+.p-song + .chips{margin-top:15px;}
+/* shapes.small (8 dp), bodyLarge; Montserrat has only bold faces, so Normal and Bold both draw at 700. */
+.chip{aspect-ratio:1;border:none;border-radius:8px;color:#fff;font-size:1rem;font-weight:700;transition:transform .1s;}
+.chip:hover{transform:scale(1.06);}
+.chip.current{outline:2.5px solid #fff;outline-offset:-2.5px;}
+
+/* Option rows under the chips (OptionRow): icon · one line · badge, reaching 12 px into the side padding. */
+.opt-rows{display:flex;flex-direction:column;margin:0 -12px;border-top:1px solid rgba(75,67,112,.3);padding-top:8px;}
+.opt-row{position:relative;display:flex;align-items:center;height:34px;padding:0 12px;border-radius:12px;cursor:pointer;outline:none;}
+.opt-row:focus-visible{box-shadow:inset 0 0 0 2px var(--primary);}
+.opt-lead{width:24px;flex:none;display:flex;justify-content:center;font-size:1rem;}
+.opt-text{flex:1;min-width:0;padding:0 8px 0 10px;font-size:.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--on-surface);}
+.opt-text.muted{color:var(--on-surface-var);}
+/* Without a trailing slot the text runs to the row's end. */
+.opt-text:last-child{padding-right:0;}
+.opt-text.lock svg{width:13px;height:13px;fill:rgba(184,176,216,.45);}
+.opt-trail{min-width:26px;flex:none;display:flex;justify-content:center;font-size:1rem;}
+.opt-trail svg{width:16px;height:16px;fill:var(--on-surface-var);}
+/* Guess as winner: the three places slide out leftwards from the right end, over the label. */
+.guess .opt-text{transition:opacity .24s;}
+.guess.open .opt-text{opacity:0;}
+.guess-tiles{position:absolute;right:12px;top:0;bottom:0;display:flex;align-items:center;gap:6px;background:var(--surface-var);
+  clip-path:inset(0 0 0 100%);opacity:0;pointer-events:none;
+  transition:clip-path .24s cubic-bezier(.8,0,.6,1),opacity .1s linear .14s;}
+.guess.open .guess-tiles{clip-path:inset(0);opacity:1;pointer-events:auto;transition:clip-path .24s cubic-bezier(.4,0,.2,1),opacity .18s;}
+.guess-tile{width:54px;height:30px;border-radius:8px;background:rgba(240,238,255,.06);display:flex;align-items:center;justify-content:center;gap:5px;font-size:.8rem;}
+.guess-tile.this{background:color-mix(in srgb,var(--tint) 30%,transparent);}
+.guess-tile .tile-flag{font-size:1.05rem;}
+.guess-tile .tile-empty{color:rgba(184,176,216,.45);}
+/* The others' comments, one at a time. */
+.carousel{position:relative;height:34px;overflow:hidden;border-radius:12px;background:rgba(255,255,255,.06);}
+.carousel-line{position:absolute;inset:0;cursor:default;}
+/* Comment avatars ("cm-": the Aftershow has its own .avatar, and every stylesheet loads on every screen). */
+.cm-avatar{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;
+  background:color-mix(in srgb,var(--c) 25%,transparent);color:var(--c);font-size:.6rem;font-weight:800;white-space:nowrap;}
+.cm-avatar.muted{background:color-mix(in srgb,var(--c) 14%,transparent);color:color-mix(in srgb,var(--c) 85%,transparent);}
+
+/* Comment entry (CommentEntryDialog.kt) */
+.dlg.comment-entry .dlg-panel{background:var(--surface-var);padding:20px;gap:12px;}
+.dlg.comment-entry .dlg-title{font-size:.875rem;font-weight:700;letter-spacing:.5px;color:var(--on-surface-var);}
+.comment-field{width:100%;min-height:calc(2lh + 32px);max-height:calc(4lh + 32px);resize:none;field-sizing:content;
+  font:inherit;font-size:1rem;font-style:italic;font-weight:500;color:var(--on-surface);background:transparent;line-height:1.5;
+  border:1px solid var(--outline);border-radius:4px;padding:16px;caret-color:var(--comment);outline:none;}
+.comment-field:focus{border:2px solid var(--comment);padding:15px;}
+.dlg.comment-entry .dlg-body{gap:0;}
+.comment-count{font-size:.6875rem;letter-spacing:.5px;line-height:48px;color:rgba(184,176,216,.6);margin-top:8px;}
+/* colorScheme.tertiary */
+.comment-count.near{color:#FFD700;}
+/* Pulled up beside the counter, OK vertically centred on it like the app's row. */
+.dlg.comment-entry .dlg-buttons{margin-top:-60px;}
+
+/* ── Comment feed (CommentFeedSheet.kt) ─────────────────────────────────── */
+/* Stops at the nav bar, like the app's (the nav bar stays bright and usable). */
+.feed-scrim{position:fixed;left:0;right:0;top:0;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom));z-index:31;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;}
+.feed-scrim.active{pointer-events:auto;}
+.feed-clip{position:fixed;z-index:32;left:0;right:0;top:0;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom));overflow:hidden;pointer-events:none;}
+.feed-sheet{
+  --p:0;position:absolute;left:0;right:0;bottom:0;margin:0 auto;max-width:600px;pointer-events:auto;
+  height:85%;
+  display:flex;flex-direction:column;background:var(--surface-var);border-radius:22px 22px 0 0;
+  box-shadow:0 -4px 16px rgba(0,0,0,.45);will-change:transform;
+}
+.feed-handle{position:relative;flex:none;height:48px;padding:16px 16px 8px;touch-action:none;cursor:pointer;user-select:none;-webkit-user-select:none;outline:none;}
+.feed-handle .grab{position:absolute;top:6px;left:50%;width:34px;height:4px;margin-left:-17px;border-radius:2px;background:var(--outline);}
+.feed-collapsed,.feed-expanded{display:flex;align-items:center;gap:8px;}
+.feed-collapsed{opacity:calc(1 - var(--p) * 2);}
+.feed-expanded{display:none;margin-top:4px;opacity:calc(var(--p) * 2 - 1);}
+.half-open .feed-collapsed{display:none;}
+.half-open .feed-expanded{display:flex;}
+.feed-count{font-size:.875rem;font-weight:700;letter-spacing:1px;flex:none;}
+.new-badge-box{overflow:hidden;flex:none;display:flex;}
+.new-badge{font-size:.56rem;font-weight:800;color:#04232A;background:var(--comment);border-radius:7px;padding:1px 5px;}
+.feed-preview{position:relative;flex:1;min-width:0;height:1.4em;overflow:hidden;}
+.preview-line{position:absolute;inset:0;font-size:.75rem;font-weight:500;color:rgba(184,176,216,.7);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.feed-caret{color:rgba(184,176,216,.7);flex:none;font-size:1rem;}
+.feed-title{flex:1;font-size:.875rem;font-weight:700;letter-spacing:.5px;}
+/* Tab pill: same look as the language toggle, smaller; the pink highlight follows the page swipe. */
+.feed-tabs{position:relative;display:flex;border-radius:999px;background:var(--surface);box-shadow:inset 0 0 0 1px var(--outline);}
+.feed-tab-hl{position:absolute;top:0;bottom:0;border-radius:999px;background:var(--grad-pink);box-shadow:0 0 10px rgba(236,72,153,.8);}
+.feed-tab{position:relative;padding:5px 12px;font-size:.75rem;letter-spacing:.5px;color:var(--on-surface-var);border-radius:999px;}
+.feed-tab.selected{color:#fff;}
+.feed-pages{flex:1;min-height:0;margin-top:12px;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior:contain;}
+.feed-pages::-webkit-scrollbar{display:none;}
+.feed-page{flex:none;width:100%;overflow-y:auto;scroll-snap-align:start;scroll-snap-stop:always;padding:0 16px 16px;overscroll-behavior:contain;scrollbar-width:none;}
+.feed-page::-webkit-scrollbar{display:none;}
+.feed-group{font-size:.875rem;letter-spacing:1px;padding:10px 0 2px;}
+.feed-group:first-child{padding-top:0;}
+.feed-item{display:flex;gap:8px;padding:5px 0;}
+.pts-chip{flex:none;margin-top:3px;min-width:22px;height:18px;border-radius:5px;padding:0 4px;display:flex;align-items:center;justify-content:center;
+  font-size:.66rem;font-weight:700;color:#fff;}
+.pts-chip.none{box-shadow:inset 0 0 0 1px var(--outline);color:var(--on-surface-var);}
+.pts-chip.lock svg{width:13px;height:13px;fill:rgba(184,176,216,.45);}
+.feed-body{padding-top:2px;min-width:0;}
+.feed-text{font-size:.75rem;font-weight:500;line-height:1.4;overflow-wrap:anywhere;}
+.new-tag{background:var(--comment);color:#04232A;font-weight:800;font-size:.56rem;font-style:normal;}
+.feed-meta{font-size:.6875rem;letter-spacing:.5px;color:rgba(184,176,216,.6);margin-top:3px;}
+.feed-empty{text-align:center;padding-top:24px;font-size:.75rem;font-weight:500;color:rgba(184,176,216,.6);}

@@ -1,0 +1,78 @@
+/* Settings tab (UsernameShowScreen.kt). */
+.profile{display:flex;flex-direction:column;gap:20px;padding-top:10px;min-height:calc(100dvh - var(--nav-h) - 26px);overflow-x:clip;}
+/* Startup: only a spinner, centred in the space above the nav bar (the app's !startupComplete). With the screen's
+   16 px bottom padding it's exactly one window tall (so no scrollbar comes and goes); the top padding keeps the centre. */
+.startup{height:calc(100dvh - var(--nav-h) - env(safe-area-inset-bottom) - 16px);padding-top:16px;display:flex;align-items:center;justify-content:center;}
+.startup .center-spinner{padding:0;}
+.banner-wrap{position:relative;user-select:none;-webkit-user-select:none;cursor:default;}
+.banner{display:block;width:100%;height:auto;}
+.profile-body{display:flex;flex-direction:column;gap:20px;padding:0 24px;flex:1;position:relative;}
+
+/* Leave / Back on the left, language toggle on the right (centred on the room choice). Back sits
+   over the row, as in the app, so it can fade out while the toggle moves to the centre. */
+.profile-head{position:relative;display:flex;align-items:center;justify-content:flex-end;min-height:40px;}
+.profile-head.centered{justify-content:center;}
+/* Classes, not ids, here: the copy of Settings that fades out on a tab switch has no ids (app.js fadeOutOld()). */
+.profile-head .head-back{position:absolute;left:0;top:50%;transform:translateY(-50%);margin:0 0 0 -24px;}
+.lang-toggle{display:flex;background:var(--surface);border:1px solid var(--outline);border-radius:999px;}
+.lang-btn{padding:8px 20px;border-radius:999px;font-size:.875rem;letter-spacing:1px;color:var(--on-surface-var);}
+.lang-btn.active{background:var(--grad-pink);color:#fff;box-shadow:0 0 16px rgba(236,72,153,.8);}
+
+.profile-content{display:flex;flex-direction:column;gap:20px;}
+.profile-content form{display:flex;flex-direction:column;gap:20px;}
+.choice{display:flex;flex-direction:column;gap:20px;padding-top:64px;}
+.or-divider{display:flex;align-items:center;gap:12px;color:rgba(75,67,112,.6);font-size:.75rem;letter-spacing:.5px;padding:2px 0;}
+.or-divider::before,.or-divider::after{content:"";flex:1;height:1px;background:rgba(75,67,112,.35);}
+.or-divider.small{font-size:.6875rem;}
+
+/* Room code */
+/* Room card spacing (the app's 16 between groups, 8 under the room code label, 12 under the members
+   label): the card's 12 gap plus these. The blind-scoring card's divider has no extra margin. */
+.room-code-row{display:flex;align-items:center;margin-top:-4px;}
+.members .pills{margin-top:12px;}
+.blind .divider{margin:0;}
+.room-code{font-size:1.75rem;font-weight:700;letter-spacing:4px;color:var(--accent-blue);flex:1;}
+.share-code{display:flex;align-items:center;gap:8px;color:var(--accent-blue);}
+.share-code svg{width:28px;height:28px;fill:currentColor;}
+.share-words{display:inline-flex;flex-direction:column;align-items:center;font-size:.8125rem;line-height:.875rem;font-weight:700;letter-spacing:1px;}
+.share-words.justified{align-items:stretch;}
+.share-words.justified span{display:flex;justify-content:space-between;}
+.share-words i{font-style:normal;}
+
+/* Member pills: you in purple with a pencil; others solid when online, an outline when away. */
+.pills{display:flex;flex-wrap:wrap;gap:8px;}
+.pill{
+  display:inline-flex;align-items:center;gap:5px;padding:8px 16px;border-radius:999px;
+  background:var(--surface-var);border:1px solid transparent;color:var(--on-surface);font-size:1rem;
+  transition:background 1s,border-color 1s,color 1s;user-select:none;-webkit-user-select:none;cursor:default;
+  -webkit-touch-callout:none;
+}
+.pill.me{color:var(--primary);cursor:pointer;}
+.pill.me svg{width:13px;height:13px;fill:rgba(168,85,247,.7);}
+.pill.away{background:transparent;border-color:rgba(75,67,112,.55);color:rgba(240,238,255,.32);}
+
+/* Show picker: a sliding gradient indicator under three equal segments. */
+.segmented{position:relative;display:grid;grid-template-columns:repeat(3,1fr);background:var(--surface-var);border-radius:999px;}
+/* The app's gradient stays where the first segment is (Compose draws the brush from the track's
+   origin, not the indicator's) and clamps after it: pink to purple on Semi 1, plain purple beyond. */
+.seg-indicator{
+  position:absolute;top:0;bottom:0;width:calc(100% / 3);left:calc(100% / 3 * var(--sel));
+  border-radius:999px;background:linear-gradient(90deg,#EC4899 calc(-100% * var(--sel)),#A855F7 calc(100% - 100% * var(--sel)));box-shadow:0 0 16px rgba(236,72,153,.8);transition:left .2s;
+}
+.seg{position:relative;padding:11px 4px;font-size:.875rem;color:var(--on-surface-var);transition:color .2s;}
+.seg.active{color:#fff;}
+.seg:disabled{color:rgba(240,238,255,.3);}
+.coming-soon{display:flex;align-items:center;gap:12px;color:var(--on-surface-var);font-size:.75rem;line-height:normal;}
+.cs-tag{background:rgba(236,72,153,.15);color:var(--glow-pink);border-radius:999px;padding:4px 10px;font-size:.6875rem;white-space:nowrap;}
+
+/* Rejoin link */
+.rejoin-actions{display:flex;flex-wrap:wrap;gap:8px;}
+.rejoin-code{display:flex;flex-direction:column;gap:4px;background:var(--surface-var);border-radius:12px;padding:10px 14px;}
+.rejoin-code-label{font-size:.6875rem;color:rgba(184,176,216,.6);letter-spacing:.5px;}
+.rejoin-code code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;letter-spacing:.1em;color:var(--on-surface);user-select:all;}
+.dlg.nudge .rejoin-actions{margin-top:4px;}
+/* Rename dialog: the error line takes no room until there is one, then sits 4 dp under the field. */
+.dlg .err-slot{margin-top:-8px;}
+.dlg .err-slot:empty{display:none;}
+
+.disclaimer-link{align-self:center;color:rgba(240,238,255,.35);font-size:.75rem;padding:20px 24px 12px;}

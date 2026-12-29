@@ -1,8 +1,8 @@
 """
 Generate the Europe map geometry used by the Aftershow "Where the points landed" card
-(app/src/main/java/com/example/evfunenhancer/ui/components/EuropeMapData.kt).
+(docs/js/mapdata.js for the outline, the CENTRES table in docs/i18n.js for the countries).
 
-The app does not run this script; its output is copied into EuropeMapData.kt by hand.
+The app does not run this script; its output is copied into those files by hand.
 Only Python 3 is needed.
 
 INPUT
@@ -21,23 +21,23 @@ RUN
 
 OUTPUT
   Printed:
-    1. landPath check — compares the generated coastline with EuropeMap.landPath in
-       EuropeMapData.kt and says "up to date", or lists the rings to remove and the rings to
-       add (as Kotlin lines, ready to paste). Rings are compared as exact strings.
-    2. Country centres in Kotlin form, for the `countries` table. A centre off the map is
-       flagged "OUTSIDE the map frame"; one on no drawn land is flagged "on SEA".
+    1. LAND_PATH check — compares the generated coastline with LAND_PATH in mapdata.js and
+       says "up to date", or lists the rings to remove and the rings to add (as JS lines,
+       ready to paste). Rings are compared as exact strings.
+    2. Country centres as `"Name": [x, y]` entries for CENTRES in i18n.js. A centre off the
+       map is flagged "OUTSIDE the map frame"; one on no drawn land is flagged "on SEA".
   JSON file:
-    w, h      map space size (1000 × 913.5). Must match EuropeMap.WIDTH / HEIGHT.
+    w, h      map space size (1000 × 913.5). Must match MAP_WIDTH / MAP_HEIGHT in mapdata.js.
     land      coastline as SVG path data (all rings joined).
     centres   {country: [x, y]} in map space.
     borders   country borders; used only by design mockups, not by the app.
 
-EuropeMap.landPath
-  One Kotlin string per ring (an "M…Z" run); the app joins them and fills with the even–odd
+LAND_PATH
+  One string per ring (an "M…Z" run); the app joins them and fills with the even–odd
   rule, so ring order doesn't matter and a ring inside another is a hole (the Caspian Sea).
   Some rings carry a hand-written comment (Eurasia + Africa, Caspian Sea, Iceland, Malta);
   keep those when pasting. With the bundled data and the settings below unchanged, the check
-  reports "up to date"; if it doesn't, something here changed since landPath was generated.
+  reports "up to date"; if it doesn't, something here changed since LAND_PATH was generated.
 
 SMALL ISLANDS
   Rings smaller than MIN_AREA (map units², after simplification) are dropped, which removes
@@ -49,25 +49,25 @@ SMALL ISLANDS
 ADDING A COUNTRY
   1. Add it to CENTRES below as 'Name': (longitude, latitude) — use its population
      centre (usually near the capital), not its geometric middle.
-  2. Run the script and copy that country's printed line into the `countries` table in
-     EuropeMapData.kt. The key must be the exact English name used in participants.json;
-     other spellings go in COUNTRY_ALIASES in utils/FlagUtils.kt (and docs/app/i18n.js).
-     Also add the country's flag (FlagUtils.kt) and Finnish name (StringsFi.kt) if missing.
-  3. Check the landPath report. Usually it says "up to date". If the new country is a small
+  2. Run the script and copy that country's printed entry into CENTRES in docs/i18n.js.
+     The key must be the exact English name used in participants.json; other spellings go
+     in ALIASES there. Also add the country's flag (ISO) and Finnish name (FI_NAMES, only
+     if it differs from the English one) if missing.
+  3. Check the LAND_PATH report. Usually it says "up to date". If the new country is a small
      island (see SMALL ISLANDS), its enlarged ring is listed to add — paste it with a comment.
   4. If the centre is flagged "on SEA", move it onto land unless that is intended (Denmark's
      centre lies between its islands; that is fine, its glow covers them).
 
 CHANGING THE FRAME OR PROJECTION (LON0/LAT0, ANCHORS, padding)
-  Every coordinate moves. Replace landPath and every entry in the `countries` table, and
-  update EuropeMap.HEIGHT; otherwise heat spots land in the wrong place. The Australia
-  inset (EuropeMap.insetRect) is hand-placed in map space and may need moving too.
+  Every coordinate moves. Replace LAND_PATH and every entry in CENTRES, and update
+  MAP_HEIGHT; otherwise heat spots land in the wrong place. The Australia inset
+  (INSET_RECT and INSET_LAND_PATH in mapdata.js) is hand-placed in map space and may need
+  moving too.
 """
 import argparse, json, math, os, re, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-KOTLIN_FILE = os.path.join(HERE, '..', 'app', 'src', 'main', 'java', 'com', 'example', 'evfunenhancer',
-                           'ui', 'components', 'EuropeMapData.kt')
+MAP_FILE = os.path.join(HERE, '..', 'docs', 'js', 'mapdata.js')
 
 # Lambert azimuthal equal-area, centred on Europe.
 LON0, LAT0 = math.radians(15), math.radians(52)
@@ -76,8 +76,8 @@ LON0, LAT0 = math.radians(15), math.radians(52)
 ANCHORS = [(-10.5, 37), (-10.5, 53.5), (-9.5, 43), (26, 71.3), (31, 70.5), (45.5, 43), (46, 39), (35.5, 29.3), (34, 31)]
 
 # Approximate population-weighted centre (lon, lat) of each current or past entrant.
-# Australia is absent here: it's drawn in a hand-placed inset window (see EuropeMap.insetRect
-# in EuropeMapData.kt), not generated by this script.
+# Australia is absent here: it's drawn in a hand-placed inset window (see INSET_RECT in
+# mapdata.js), not generated by this script.
 CENTRES = {
     'Albania': (20.0, 41.2), 'Armenia': (44.6, 40.2), 'Austria': (15.0, 47.9), 'Azerbaijan': (47.5, 40.4),
     'Belgium': (4.5, 50.8), 'Bulgaria': (25.0, 42.6), 'Croatia': (16.2, 45.3), 'Cyprus': (33.2, 35.0),
@@ -209,30 +209,31 @@ def fmt(poly, close):
 
 
 def report_land_changes(paths):
-    """Compare generated rings with EuropeMap.landPath and print what to change there."""
+    """Compare generated rings with LAND_PATH in mapdata.js and print what to change there."""
     try:
-        kt = open(KOTLIN_FILE, encoding='utf-8').read()
-        block = kt[kt.index('val landPath'):kt.index('.joinToString', kt.index('val landPath'))]
+        js = open(MAP_FILE, encoding='utf-8').read()
+        start = js.index('export const LAND_PATH')
+        block = js[start:js.index('].join', start)]
     except (OSError, ValueError):
-        print(f'\nlandPath check skipped: could not read landPath from {KOTLIN_FILE}')
+        print(f'\nLAND_PATH check skipped: could not read LAND_PATH from {MAP_FILE}')
         return
     current = re.findall(r'"(M[^"]*)"', block)
     removed = [r for r in current if r not in paths]
     added = [r for r in paths if r not in current]
     if not removed and not added:
-        print('\nlandPath in EuropeMapData.kt is up to date.')
+        print('\nLAND_PATH in mapdata.js is up to date.')
         return
-    print(f'\nlandPath in EuropeMapData.kt differs: {len(removed)} ring(s) to remove, {len(added)} to add.')
+    print(f'\nLAND_PATH in mapdata.js differs: {len(removed)} ring(s) to remove, {len(added)} to add.')
     for r in removed:
         print(f'  remove: "{r[:60]}…"')
     if added:
-        print('  add (Kotlin, one per ring):')
+        print('  add (one per ring):')
         for r in added:
-            print(f'        "{r}",')
+            print(f'  "{r}",')
 
 
 def main():
-    ap = argparse.ArgumentParser(description='Generate Europe map geometry for EuropeMapData.kt.')
+    ap = argparse.ArgumentParser(description='Generate Europe map geometry for docs/js/mapdata.js.')
     ap.add_argument('--data-dir', default=os.path.join(HERE, 'natural-earth'),
                     help='folder containing land-50m.json and countries-50m.json (default: natural-earth/)')
     ap.add_argument('--detail', type=float, default=1.4, help='coastline simplification tolerance (default 1.4)')
@@ -299,13 +300,13 @@ def main():
     json.dump({'w': W, 'h': round(H, 1), 'land': land_d, 'borders': border_d, 'centres': cpx}, open(args.out, 'w'))
     print(f'Wrote {args.out}: map {W:.0f} × {H:.1f}, land {len(land_d)} B in {len(paths)} rings, borders {len(border_d)} B')
     report_land_changes(paths)
-    print('\nCountry centres (Kotlin, for the `countries` table):')
+    print('\nCountry centres (entries for CENTRES in docs/i18n.js):')
     for name, (x, y) in sorted(cpx.items()):
         inside = 0 <= x <= W and 0 <= y <= H
         # Even–odd across all rings, matching the app's fill (the Caspian is a hole).
         on_land = sum(contains(r, (x, y)) for r in kept) % 2 == 1
-        note = '' if inside and on_land else '   // OUTSIDE the map frame' if not inside else '   // on SEA: no land drawn here'
-        print(f'    {json.dumps(name, ensure_ascii=False)} to Offset({x}f, {y}f),{note}')
+        note = '' if inside and on_land else '   <- OUTSIDE the map frame' if not inside else '   <- on SEA: no land drawn here'
+        print(f'    {json.dumps(name, ensure_ascii=False)}: [{x}, {y}],{note}')
 
 
 if __name__ == '__main__':

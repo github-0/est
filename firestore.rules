@@ -5,14 +5,20 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     // Production and test environments
     // Every top-level collection has a test copy with a "test_" prefix
-    // (test_rooms, test_shows, test_results), used by the app's test-database
+    // (test_rooms, test_shows, test_results, test_rejoin), used by the app's test-database
     // mode and admin.py's default mode. Both get identical rules: each
     // top-level match below is a wildcard limited to the two allowed names,
-    // so the wildcard (rooms / shows / results) is part of every check.
+    // so the wildcard (rooms / shows / results / rejoin) is part of every check.
     // ------------------------------------------------------------------
     function isRooms(coll)   { return coll in ['rooms', 'test_rooms']; }
     function isShows(coll)   { return coll in ['shows', 'test_shows']; }
     function isResults(coll) { return coll in ['results', 'test_results']; }
+    function isRejoin(coll)  { return coll in ['rejoin', 'test_rejoin']; }
+    // One exception: config/creatorCode = {code}, the shared password for creating rooms, is the
+    // same for both environments. No rule matches it (every top-level match checks its name), so
+    // clients can neither read nor write it; the room-create rule reads it with get().
+    // The rooms collection of the same environment as a rejoin collection.
+    function roomsFor(rejoin) { return rejoin == 'rejoin' ? 'rooms' : 'test_rooms'; }
 
     // Caller has a valid Firebase auth token (anonymous sign-in completed).
     function isAuthenticated() {
@@ -24,16 +30,62 @@ service cloud.firestore {
       return isRooms(rooms) && isAuthenticated();
     }
 
-    // Caller is a member of the given room. Used to gate most room reads/writes;
-    // not used for member document creation itself (that would be circular on join).
+    // ------------------------------------------------------------------
+    // Identity: Firebase ID vs member ID
+    // Every browser signs in anonymously and gets its own Firebase ID
+    // (request.auth.uid). The person in a room is a member with a random member
+    // ID, and everything they own (member doc, username lock, votes, comments,
+    // guesses, presence, the creator role) is keyed by that member ID. A browser
+    // acts as a member through its link doc, links/{firebaseId} = {memberId}. The link
+    // alone makes the browser a member: one lookup per rule check. A link can only be
+    // written with the member's secret rejoin code, which the browser keeps beside it in
+    // linkCodes/{firebaseId} = {code} (readable only by that browser, written in the same
+    // batch). The rules compare it with the member's code in rejoinCodes/{memberId}, which no
+    // client can ever read. New members create their rejoin code together with their member
+    // doc, so nobody can add a rejoin code to an existing member. Removing a member deletes
+    // their links (the creator looks them up first, so a link created in the moment
+    // between that lookup and the removal survives: see dev notes/security/).
+    // ------------------------------------------------------------------
+    function linkPath(rooms, roomCode) {
+      return /databases/$(database)/documents/$(rooms)/$(roomCode)/links/$(request.auth.uid);
+    }
+    function linkCodePath(rooms, roomCode) {
+      return /databases/$(database)/documents/$(rooms)/$(roomCode)/linkCodes/$(request.auth.uid);
+    }
+    function memberPath(rooms, roomCode, memberId) {
+      return /databases/$(database)/documents/$(rooms)/$(roomCode)/members/$(memberId);
+    }
+    function rejoinCodePath(rooms, roomCode, memberId) {
+      return /databases/$(database)/documents/$(rooms)/$(roomCode)/rejoinCodes/$(memberId);
+    }
+
+    // The caller's member ID in this room, as it is before / after the current write.
+    // Fails (and so denies) when the caller has no link doc.
+    function me(rooms, roomCode)      { return get(linkPath(rooms, roomCode)).data.memberId; }
+    function meAfter(rooms, roomCode) { return getAfter(linkPath(rooms, roomCode)).data.memberId; }
+
+    // Caller is linked to a member of this room. Gates most room reads/writes. Removing a member
+    // deletes their links, so a removed member's browsers are out.
     function isMember(rooms, roomCode) {
-      return inRooms(rooms)
-        && exists(/databases/$(database)/documents/$(rooms)/$(roomCode)/members/$(request.auth.uid));
+      return inRooms(rooms) && exists(linkPath(rooms, roomCode));
+    }
+
+    // Caller is a member and the room's creator (creatorMemberId on the room doc).
+    function isRoomCreator(rooms, roomCode) {
+      return isMember(rooms, roomCode)
+        && get(/databases/$(database)/documents/$(rooms)/$(roomCode)).data
+             .get('creatorMemberId', null) == me(rooms, roomCode);
     }
 
     // Username: 1–2 alphanumeric characters (A–Z, a–z, 0–9, Ä, Ö, Å and lowercase).
     function isValidUsername(name) {
       return name is string && name.matches('[A-Za-z0-9ÄÖÅäöå]{1,2}');
+    }
+
+    // Rejoin code: 16 characters from the room-code alphabet (no 0/O, 1/I), about 80 bits.
+    // The rules can't limit guessing, so the length is what keeps it safe.
+    function isValidRejoinCode(code) {
+      return code is string && code.matches('[A-HJ-NP-Z2-9]{16}');
     }
 
     // Vote points: integer in [1, 12].
@@ -42,7 +94,7 @@ service cloud.firestore {
     }
 
     // Comment text: 1-100 UTF-16 code units (matches the client's counter, which
-    // uses Kotlin String.length — the same unit as Firestore's string size()), and
+    // uses JS String.length — the same unit as Firestore's string size()), and
     // no raw newlines/carriage returns (comments always render as a single line).
     function isValidComment(val) {
       return val is string && val.size() >= 1 && val.size() <= 100
@@ -56,15 +108,6 @@ service cloud.firestore {
         && (!('1' in data) || (data['1'] is int && data['1'] >= 1))
         && (!('2' in data) || (data['2'] is int && data['2'] >= 1))
         && (!('3' in data) || (data['3'] is int && data['3'] >= 1));
-    }
-
-    // Caller is the creator of the given room (stored as creatorUid on the room doc).
-    // Old rooms without creatorUid won't match — .get() returns the default null,
-    // which will never equal a real UID.
-    function isRoomCreator(rooms, roomCode) {
-      return inRooms(rooms)
-        && get(/databases/$(database)/documents/$(rooms)/$(roomCode)).data
-             .get('creatorUid', null) == request.auth.uid;
     }
 
     // ------------------------------------------------------------------
@@ -91,6 +134,32 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
+    // Global: rejoin codes (rejoin / test_rejoin)
+    // rejoin/{rejoinCode} = {room, memberId}: which member a rejoin code belongs to, so a person
+    // can rejoin with the code alone. Readable only by its exact ID, i.e. by whoever already has
+    // the code; never listable. Linking still needs the code that matches rejoinCodes/{memberId}
+    // (link rules), so a record left behind by a removed member (whose code the creator deleted)
+    // grants nothing. Every rule here must go through isRejoin(): the wildcard also matches the
+    // other top-level collections.
+    // ------------------------------------------------------------------
+    match /{rejoin}/{rejoinCode} {
+      allow get: if isRejoin(rejoin) && isAuthenticated();
+      allow list: if false;
+
+      // Only with a new member: in the batch that creates that member's rejoin code doc (which
+      // didn't exist before) with this same code.
+      allow create: if isRejoin(rejoin) && isAuthenticated()
+        && request.resource.data.keys().hasOnly(['room', 'memberId'])
+        && request.resource.data.room is string
+        && request.resource.data.memberId is string
+        && !exists(rejoinCodePath(roomsFor(rejoin), request.resource.data.room, request.resource.data.memberId))
+        && getAfter(rejoinCodePath(roomsFor(rejoin), request.resource.data.room, request.resource.data.memberId))
+             .data.code == rejoinCode;
+
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
     // Room metadata (rooms / test_rooms)
     // Every rule in this block must go through inRooms(), isMember() or
     // isRoomCreator(): the wildcard also matches the other top-level collections.
@@ -99,53 +168,142 @@ service cloud.firestore {
 
       // Any authenticated user may get a room document by its code: the join flow
       // must be able to verify a room code before the user is a member. Room
-      // metadata contains no sensitive data (only timestamps).
+      // metadata contains no sensitive data (timestamps, creator's member ID, blind switch).
       // Listing is denied: room codes are the only thing keeping rooms private,
       // so the collection must never be enumerable. The app only ever accesses
       // rooms by document ID; admin.py uses a service account and bypasses rules.
       allow get: if inRooms(rooms);
       allow list: if false;
 
-      // Any authenticated user may create a room (host flow).
-      // creatorUid is optional so old clients still work; when present it must equal the caller.
+      // Anyone with the creator code may create a room, as its creator: written in one batch with
+      // the creator's member doc, rejoin code, link, link code and username lock (see the member
+      // rules), and the room's private doc holding the creator code. That must match
+      // config/creatorCode, the owner's shared password (both environments; no client can read it,
+      // admin.py rotates it).
       allow create: if inRooms(rooms)
-        && request.resource.data.keys().hasOnly(['createdAt', 'lastActivityAt', 'creatorUid'])
-        && request.resource.data.get('creatorUid', request.auth.uid) == request.auth.uid;
+        && request.resource.data.keys().hasOnly(['createdAt', 'lastActivityAt', 'creatorMemberId'])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.creatorMemberId == meAfter(rooms, roomCode)
+        && existsAfter(memberPath(rooms, roomCode, request.resource.data.creatorMemberId))
+        && getAfter(/databases/$(database)/documents/$(rooms)/$(roomCode)/private/creator).data.code
+             == get(/databases/$(database)/documents/config/creatorCode).data.code;
 
-      // Members may update lastActivityAt only (for cleanup age tracking).
+      // Members may update lastActivityAt only (for cleanup age tracking), to the server's time:
+      // the clients read it as a timestamp.
       allow update: if isMember(rooms, roomCode)
         && request.resource.data.diff(resource.data).affectedKeys()
-             .hasOnly(['lastActivityAt']);
+             .hasOnly(['lastActivityAt'])
+        && request.resource.data.lastActivityAt == request.time;
+
+      // The room creator may switch blind scoring on or off for the whole room. It only
+      // changes what the clients display: every member can still read every vote.
+      allow update: if isRoomCreator(rooms, roomCode)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['blindScoring'])
+        && request.resource.data.blindScoring is bool;
 
       // Rooms are never deleted by clients; cleanup is done server-side only.
       allow delete: if false;
 
 
       // ----------------------------------------------------------------
+      // Private: private/creator = {code}, the creator code the room was made with (checked by the
+      // room's create rule). Written only with a new room, never readable by clients.
+      // ----------------------------------------------------------------
+      match /private/{docId} {
+        allow read: if false;
+        allow create: if inRooms(rooms) && docId == 'creator'
+          && !exists(/databases/$(database)/documents/$(rooms)/$(roomCode))
+          && existsAfter(/databases/$(database)/documents/$(rooms)/$(roomCode))
+          && request.resource.data.keys().hasOnly(['code'])
+          && request.resource.data.code is string;
+        allow update, delete: if false;
+      }
+
+
+      // ----------------------------------------------------------------
+      // Links: which member each Firebase ID (browser) acts as
+      // ----------------------------------------------------------------
+      match /links/{firebaseId} {
+        // Own link, and the room creator, who looks up a member's links to remove them.
+        allow read: if inRooms(rooms)
+          && (firebaseId == request.auth.uid || isRoomCreator(rooms, roomCode));
+
+        // Linking to a member (a new one created in the same batch, or an existing one when
+        // rejoining) needs that member's rejoin code, in this browser's linkCodes doc as it is
+        // after the batch. Also how a browser switches to another member.
+        allow create, update: if inRooms(rooms) && firebaseId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['memberId'])
+          && request.resource.data.memberId is string
+          && getAfter(linkCodePath(rooms, roomCode)).data.code
+               == getAfter(rejoinCodePath(rooms, roomCode, request.resource.data.memberId)).data.code;
+
+        // A browser may forget its own link (the member and its data stay); the room creator
+        // deletes other members' links when removing them.
+        allow delete: if inRooms(rooms) && (firebaseId == request.auth.uid
+          || (isRoomCreator(rooms, roomCode) && resource.data.memberId != me(rooms, roomCode)));
+      }
+
+
+      // ----------------------------------------------------------------
+      // Link codes: the rejoin code of the member a browser links to, which the browser shows as
+      // its rejoin link and code. Only that browser reads or writes it. What it holds matters to
+      // the rules only in the batch that writes the link (see above).
+      // ----------------------------------------------------------------
+      match /linkCodes/{firebaseId} {
+        allow read, delete: if inRooms(rooms) && firebaseId == request.auth.uid;
+        allow create, update: if inRooms(rooms) && firebaseId == request.auth.uid
+          && request.resource.data.keys().hasOnly(['code'])
+          && request.resource.data.code is string;
+      }
+
+
+      // ----------------------------------------------------------------
+      // Rejoin codes: each member's secret rejoin code. Never readable by clients.
+      // ----------------------------------------------------------------
+      match /rejoinCodes/{memberId} {
+        allow read: if false;
+
+        // Only for a new member: created in the same batch as its member doc (which didn't
+        // exist before), by the browser that links to it.
+        allow create: if inRooms(rooms)
+          && !exists(memberPath(rooms, roomCode, memberId))
+          && existsAfter(memberPath(rooms, roomCode, memberId))
+          && meAfter(rooms, roomCode) == memberId
+          && request.resource.data.keys().hasOnly(['code'])
+          && isValidRejoinCode(request.resource.data.code);
+
+        // Room creator, when removing a member (not themselves).
+        allow delete: if isRoomCreator(rooms, roomCode) && memberId != me(rooms, roomCode);
+      }
+
+
+      // ----------------------------------------------------------------
       // Members sub-collection
       // ----------------------------------------------------------------
-      match /members/{uid} {
+      match /members/{memberId} {
 
-        // Any member of this room may read any member document (UID → username resolution).
-        // A user may also read their own member document even before they are a member —
-        // the joinRoom transaction reads it to preserve joinedAt on re-join, and isMember()
-        // would be false at that point (same reasoning as the create/update rules below).
-        allow read: if isMember(rooms, roomCode)
-          || (inRooms(rooms) && uid == request.auth.uid);
+        // Any member of this room may read any member document (member ID → username).
+        allow read: if isMember(rooms, roomCode);
 
-        // A user may only create or update their own member document.
-        // Uses inRooms() (not isMember()) because the document does not
-        // exist yet at the moment of creation — isMember() would always be false.
-        allow create: if inRooms(rooms) && uid == request.auth.uid
+        // A new member: created in one batch with its rejoin code, the caller's link to it and
+        // its username lock.
+        allow create: if inRooms(rooms)
+          && meAfter(rooms, roomCode) == memberId
+          && existsAfter(rejoinCodePath(rooms, roomCode, memberId))
           && request.resource.data.keys().hasOnly(['username', 'joinedAt'])
+          && request.resource.data.joinedAt == request.time
           && isValidUsername(request.resource.data.username);
 
-        allow update: if inRooms(rooms) && uid == request.auth.uid
+        // Own member doc only (renaming; joinedAt stays).
+        allow update: if isMember(rooms, roomCode) && memberId == me(rooms, roomCode)
           && request.resource.data.keys().hasOnly(['username', 'joinedAt'])
+          && request.resource.data.joinedAt == resource.data.joinedAt
           && isValidUsername(request.resource.data.username);
 
         // Room creator may delete any other member's document.
-        allow delete: if isRoomCreator(rooms, roomCode) && uid != request.auth.uid;
+        allow delete: if isRoomCreator(rooms, roomCode) && memberId != me(rooms, roomCode);
       }
 
 
@@ -153,16 +311,16 @@ service cloud.firestore {
       // Presence: one doc per member holding the server time of their
       // last heartbeat (sent every couple of minutes while the app is open)
       // ----------------------------------------------------------------
-      match /presence/{uid} {
+      match /presence/{memberId} {
         allow read: if isMember(rooms, roomCode);
 
         // Own doc only, and lastSeenAt must be the server's time so it can't be faked.
-        allow create, update: if isMember(rooms, roomCode) && uid == request.auth.uid
+        allow create, update: if isMember(rooms, roomCode) && memberId == me(rooms, roomCode)
           && request.resource.data.keys().hasOnly(['lastSeenAt'])
           && request.resource.data.lastSeenAt == request.time;
 
-        // Own doc on leaving the room; room creator when purging a member.
-        allow delete: if (inRooms(rooms) && uid == request.auth.uid)
+        // Own doc on leaving the room; room creator when removing a member.
+        allow delete: if (isMember(rooms, roomCode) && memberId == me(rooms, roomCode))
           || isRoomCreator(rooms, roomCode);
       }
 
@@ -171,23 +329,20 @@ service cloud.firestore {
       // Username uniqueness lock documents
       // ----------------------------------------------------------------
       match /usernames/{username} {
-        // Must be readable by non-members so the join transaction can check username
-        // uniqueness before the caller's member document exists.
+        // Must be readable by non-members: joining checks whether a name is free, and rejoining
+        // looks up the member ID behind a name.
         allow read: if inRooms(rooms);
 
-        // Doc key is the lowercased username — enforce the same 1–2 alphanumeric
-        // constraint here so arbitrary keys cannot be injected.
+        // Doc ID is the lowercased username — enforce the same 1–2 alphanumeric
+        // constraint here so arbitrary IDs cannot be injected. Held by the caller's member
+        // (as linked after this write, so a new member can claim its name in the joining batch).
         allow create: if inRooms(rooms)
           && username.matches('[a-z0-9äöå]{1,2}')
-          && request.resource.data.keys().hasOnly(['uid'])
-          && request.resource.data.uid == request.auth.uid;
+          && request.resource.data.keys().hasOnly(['memberId'])
+          && request.resource.data.memberId == meAfter(rooms, roomCode)
+          && existsAfter(memberPath(rooms, roomCode, request.resource.data.memberId));
 
-        allow update: if inRooms(rooms) && resource.data.uid == request.auth.uid
-          && username.matches('[a-z0-9äöå]{1,2}')
-          && request.resource.data.keys().hasOnly(['uid'])
-          && request.resource.data.uid == request.auth.uid;
-
-        allow delete: if (inRooms(rooms) && resource.data.uid == request.auth.uid)
+        allow delete: if (isMember(rooms, roomCode) && resource.data.memberId == me(rooms, roomCode))
           || isRoomCreator(rooms, roomCode);
       }
 
@@ -200,21 +355,21 @@ service cloud.firestore {
 
         // First vote for this entry (document does not yet exist):
         // only allow if the document being created contains solely the
-        // caller's own UID as a field, with a valid point value.
+        // caller's own member ID as a field, with a valid point value.
         allow create: if isMember(rooms, roomCode)
-          && request.resource.data.keys().hasOnly([request.auth.uid])
-          && isValidPoints(request.resource.data[request.auth.uid]);
+          && request.resource.data.keys().hasOnly([me(rooms, roomCode)])
+          && isValidPoints(request.resource.data[me(rooms, roomCode)]);
 
-        // Subsequent votes (document already exists with other users' fields):
-        // only allow if the diff touches solely the caller's own UID field,
+        // Subsequent votes (document already exists with other members' fields):
+        // only allow if the diff touches solely the caller's own field,
         // and the new value is a valid point score. This prevents overwriting
         // anyone else's score and blocks out-of-range values.
         allow update: if isMember(rooms, roomCode)
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly([request.auth.uid])
-          && isValidPoints(request.resource.data[request.auth.uid]);
+               .hasOnly([me(rooms, roomCode)])
+          && isValidPoints(request.resource.data[me(rooms, roomCode)]);
 
-        // Room creator may remove (but not add or change) fields when purging a member.
+        // Room creator may remove (but not add or change) fields when removing a member.
         allow update: if isRoomCreator(rooms, roomCode)
           && request.resource.data.diff(resource.data).addedKeys().size() == 0
           && request.resource.data.diff(resource.data).changedKeys().size() == 0;
@@ -224,27 +379,27 @@ service cloud.firestore {
 
 
       // ----------------------------------------------------------------
-      // Comments (room-scoped, keyed by UID; parallel to votes, all shows)
+      // Comments (room-scoped, keyed by member ID; parallel to votes, all shows)
       // ----------------------------------------------------------------
       match /comments/{showId}/entries/{order} {
         allow read: if isMember(rooms, roomCode);
 
         // First comment for this entry (document does not yet exist):
-        // only allow if it contains solely the caller's own UID with valid text.
+        // only allow if it contains solely the caller's own member ID with valid text.
         allow create: if isMember(rooms, roomCode)
-          && request.resource.data.keys().hasOnly([request.auth.uid])
-          && isValidComment(request.resource.data[request.auth.uid]);
+          && request.resource.data.keys().hasOnly([me(rooms, roomCode)])
+          && isValidComment(request.resource.data[me(rooms, roomCode)]);
 
         // Subsequent writes: caller may add, edit, or delete (clear) solely their
-        // own UID field. Deleting the field removes the comment.
+        // own field. Deleting the field removes the comment.
         allow update: if isMember(rooms, roomCode)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([request.auth.uid])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([me(rooms, roomCode)])
           && (
-               !(request.auth.uid in request.resource.data)
-               || isValidComment(request.resource.data[request.auth.uid])
+               !(me(rooms, roomCode) in request.resource.data)
+               || isValidComment(request.resource.data[me(rooms, roomCode)])
              );
 
-        // Room creator may remove (but not add or change) fields when purging a member.
+        // Room creator may remove (but not add or change) fields when removing a member.
         allow update: if isRoomCreator(rooms, roomCode)
           && request.resource.data.diff(resource.data).addedKeys().size() == 0
           && request.resource.data.diff(resource.data).changedKeys().size() == 0;
@@ -256,19 +411,16 @@ service cloud.firestore {
       // ----------------------------------------------------------------
       // Top-3 guesses (final only)
       // ----------------------------------------------------------------
-      match /guesses/{showId}/picks/{uid} {
+      match /guesses/{showId}/picks/{memberId} {
         allow read: if isMember(rooms, roomCode);
 
         // Guesses are written one rank at a time via merge(), so the doc
         // may hold 0–3 entries at any point. isValidGuessDoc() allows any
         // subset of ranks {1,2,3} and rejects out-of-range participant orders.
-        allow create: if isMember(rooms, roomCode) && uid == request.auth.uid
+        allow create, update: if isMember(rooms, roomCode) && memberId == me(rooms, roomCode)
           && isValidGuessDoc(request.resource.data);
 
-        allow update: if isMember(rooms, roomCode) && uid == request.auth.uid
-          && isValidGuessDoc(request.resource.data);
-
-        // Room creator may delete any member's guess doc when purging that member.
+        // Room creator may delete any member's guess doc when removing that member.
         allow delete: if isRoomCreator(rooms, roomCode);
       }
     }

@@ -1,0 +1,332 @@
+/* Aftershow tab (AfterShowScreen.kt): hero, drifting-dot background, looping card pager and the cards.
+   Sizes in px are the app's dp, font sizes in rem its sp (1sp = 1/16 rem). */
+
+.screen.screen-aftershow{
+  height:100dvh;display:flex;flex-direction:column;overflow:hidden;position:relative;
+  padding-bottom:calc(var(--nav-h) + env(safe-area-inset-bottom));
+}
+.as-bg{position:fixed;left:0;top:0;width:100%;height:calc(100dvh - var(--nav-h) - env(safe-area-inset-bottom));pointer-events:none;z-index:0;}
+.as-root{position:relative;z-index:1;flex:1;min-height:0;display:flex;flex-direction:column;}
+
+/* ── Hero and word mark ───────────────────────────────────────────────── */
+.as-hero{flex:none;display:flex;justify-content:center;padding:10px 24px 18px;
+  background:linear-gradient(to bottom,var(--top,rgba(30,10,62,.5)),transparent);}
+.as-hero.soon{padding:20px 24px;background:linear-gradient(to bottom,rgba(30,10,62,.5),transparent);}
+.as-lockup{text-align:center;}
+/* Letter spacing sits after each letter on the web, around it on Android: shift by half to centre it. */
+.as-word{font-size:1.5rem;line-height:1.5rem;letter-spacing:.32em;font-weight:700;color:#fff;position:relative;left:.16em;}
+.as-sub{margin-top:2px;font-size:.75rem;line-height:.9rem;letter-spacing:.44em;font-weight:700;}
+.as-sub span{
+  position:relative;left:.22em;color:transparent;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.6),transparent) no-repeat,var(--brand);
+  background-size:35% 100%,100% 100%;background-position:-54% 0,0 0;
+  -webkit-background-clip:text;background-clip:text;
+  animation:as-shine 6s linear infinite;
+}
+/* A light band sweeps across once per 6 s cycle (1.8 s), then rests. */
+@keyframes as-shine{0%{background-position:-54% 0,0 0;}30%,100%{background-position:154% 0,0 0;}}
+
+/* ── Pager ────────────────────────────────────────────────────────────── */
+.as-pager{position:relative;flex:1;min-height:0;overflow:hidden;touch-action:pan-y;}
+.as-pager.dragging{user-select:none;-webkit-user-select:none;}
+/* Each page scrolls vertically; horizontal moves go to the pager's script. touch-action has to be on
+   the page itself: it only counts up to the nearest scroll container. */
+.as-page{position:absolute;top:0;bottom:0;left:16px;right:16px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;
+  will-change:transform;touch-action:pan-y;}
+.as-page::-webkit-scrollbar{display:none;}
+.as-page-in{min-height:100%;display:flex;flex-direction:column;justify-content:center;}
+.as-slot{padding-top:16px;}
+.as-gap{flex:none;height:56px;}
+
+/* ── Card shell (InfographicSection) ──────────────────────────────────── */
+.as-card{background:var(--surface);border:1px solid var(--accent-border);border-radius:16px;padding:16px;}
+.as-title{display:flex;align-items:center;padding:0 0 16px 2px;font-size:.875rem;font-weight:800;letter-spacing:.0625rem;}
+.as-bar{flex:none;width:3px;height:20px;border-radius:2px;background:var(--accent);margin-right:8px;}
+.as-title span + span{margin-left:4px;}
+.as-info{position:relative;margin-left:6px;width:24px;height:24px;display:grid;place-items:center;
+  font-size:.625rem;line-height:.625rem;font-weight:700;color:rgba(184,176,216,.45);}
+.as-info::before{content:"";position:absolute;width:16px;height:16px;border:1px solid rgba(184,176,216,.45);border-radius:50%;}
+.as-msg{font-size:.875rem;color:var(--on-surface-var);}
+.as-div{border:none;height:1px;background:rgba(46,40,80,.5);}
+.as-div.faint{background:rgba(46,40,80,.3);}
+.bar-track{display:block;flex:1;height:7px;border-radius:99px;background:var(--c12);overflow:hidden;}
+.bar-fill{display:block;height:100%;border-radius:99px;background:var(--c85);}
+
+/* ── Where the points landed ──────────────────────────────────────────── */
+.map-toggle{display:flex;background:var(--bg);border:1px solid var(--outline-var);border-radius:10px;padding:3px;}
+.map-opt{flex:1;border-radius:8px;padding:6px 0;border:1px solid transparent;font-size:.75rem;letter-spacing:.03125rem;
+  color:var(--on-surface-var);transition:background-color .2s,border-color .2s;}
+.map-opt.selected{background:var(--c-bg);border-color:var(--c-border);color:var(--c);}
+.map-opt:disabled{opacity:.35;}
+.heatmap{display:block;width:100%;aspect-ratio:1000/913.5;border-radius:10px;margin-top:10px;}
+.heat-legend{margin-top:10px;}
+.heat-legend i{display:block;height:6px;border-radius:3px;}
+.heat-legend div{display:flex;justify-content:space-between;margin-top:4px;font-size:.6875rem;letter-spacing:.03125rem;color:rgba(184,176,216,.6);}
+.spread-row{display:flex;align-items:center;margin-top:6px;}
+.spread-label{font-size:.6875rem;letter-spacing:.03125rem;color:rgba(184,176,216,.6);}
+.spread-km{width:56px;text-align:right;white-space:nowrap;font-size:.6875rem;letter-spacing:.03125rem;font-variant-numeric:tabular-nums;color:var(--on-surface);}
+.as-offmap{margin-top:4px;text-align:right;font-size:.6875rem;letter-spacing:.03125rem;color:rgba(184,176,216,.45);}
+/* Material 3 slider: a tall track split around a bar-shaped handle, a stop dot at the end. */
+.m3-slider{--f:.3;position:relative;flex:1;height:44px;margin:0 10px;touch-action:none;cursor:pointer;outline:none;user-select:none;-webkit-user-select:none;}
+.m3-slider i{position:absolute;display:block;}
+.sl-active{left:0;top:14px;height:16px;width:max(0px,calc(var(--f) * (100% - 4px) - 6px));background:rgba(99,102,241,.7);border-radius:8px 2px 2px 8px;}
+.sl-inactive{left:calc(var(--f) * (100% - 4px) + 10px);right:0;top:14px;height:16px;background:var(--outline-var);border-radius:2px 8px 8px 2px;}
+.sl-stop{right:6px;top:20px;width:4px;height:4px;border-radius:50%;background:rgba(99,102,241,.7);}
+.sl-handle{left:calc(var(--f) * (100% - 4px));top:0;width:4px;height:44px;border-radius:2px;background:#6366F1;}
+.m3-slider.pressed .sl-handle{width:2px;margin-left:1px;}
+.m3-slider:focus-visible .sl-handle{box-shadow:0 0 0 3px rgba(99,102,241,.35);}
+
+/* ── Who guessed the winners ──────────────────────────────────────────── */
+.g-row{display:flex;align-items:center;padding:0 8px;}
+.g-lead{flex:0 0 3.625rem;display:flex;align-items:center;gap:8px;overflow:hidden;}
+.g-picks{flex:1;min-width:0;display:flex;justify-content:center;}
+.g-pick{flex:0 1 3.5rem;min-width:0;display:flex;justify-content:center;align-items:center;gap:2px;}
+.g-score{flex:0 0 2.25rem;display:flex;justify-content:center;}
+.g-unit{font-size:.59375rem;letter-spacing:.0625rem;color:rgba(184,176,216,.5);padding-bottom:2px;white-space:nowrap;}
+.g-medal{font-size:.75rem;line-height:1.125rem;}
+.g-flag{font-size:1rem;line-height:1.125rem;}
+.g-head-div{margin:6px 0 8px;}
+.g-entry{border-radius:10px;padding:6px 8px;background:rgba(37,31,62,.4);}
+.g-entry + .g-entry{margin-top:4px;}
+.g-split{margin:10px 0;}
+.g-entry.zero{background:transparent;opacity:.65;}
+.g-badge{flex:none;width:1.25rem;height:1.25rem;border-radius:50%;background:var(--c);display:grid;place-items:center;
+  font-size:.6875rem;font-weight:800;color:rgba(0,0,0,.75);}
+.g-name{font-size:.875rem;font-weight:800;white-space:nowrap;overflow:hidden;}
+.zero .g-name{font-weight:700;}
+.g-none{font-size:.875rem;color:rgba(184,176,216,.3);}
+.g-cell{font-size:1rem;line-height:1.125rem;padding:3px 8px;border-radius:8px;}
+.g-cell.exact{background:rgba(74,222,128,.28);}
+.g-cell.close{background:rgba(253,224,71,.45);}
+.g-cell.miss{opacity:.45;}
+/* The app's line height equal to the font size doesn't go below the font's own on Android (measured),
+   and its border is drawn inside the 5/10 dp padding. */
+.g-pill{font-size:.9375rem;line-height:normal;font-weight:800;color:var(--c);background:var(--c-bg);border:1px solid var(--c-border);
+  border-radius:20px;padding:4px 9px;white-space:nowrap;}
+.zero .g-pill{font-size:.875rem;}
+.g-explain{margin-top:12px;text-align:center;font-size:.65625rem;letter-spacing:.01875rem;color:rgba(184,176,216,.28);}
+
+/* ── Most generous voters ─────────────────────────────────────────────── */
+.gen-bar{display:flex;justify-content:space-between;align-items:center;max-width:100%;border-radius:8px;padding:8px 10px;
+  background:linear-gradient(90deg,var(--c40),var(--c12));}
+.gen-bar + .gen-bar{margin-top:6px;}
+.gen-left{display:flex;align-items:center;gap:9px;}
+.gen-rank{flex:none;width:22px;height:22px;border-radius:50%;background:var(--c);display:grid;place-items:center;
+  font-size:.6875rem;font-weight:800;color:rgba(0,0,0,.75);}
+.gen-name{display:inline-block;font-size:.875rem;white-space:nowrap;}
+.gen-pts{display:inline-block;margin-left:10px;padding:3px 9px;border-radius:20px;background:var(--c08);color:var(--c85);
+  text-align:center;white-space:nowrap;font-size:.75rem;letter-spacing:.03125rem;}
+
+/* ── Shared favourites ────────────────────────────────────────────────── */
+.sf-pills{display:flex;gap:10px;padding:0 14px;}
+.sf-pill{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:9px 0;border:1.5px solid var(--c);
+  border-radius:10px;background:var(--c08);box-shadow:0 0 17px var(--glow);}
+.sf-stat{font-size:1.3125rem;font-weight:800;letter-spacing:.0625rem;color:var(--c);text-shadow:0 0 9px var(--c);}
+.sf-label{font-size:.6875rem;letter-spacing:.03125rem;color:rgba(184,176,216,.5);}
+.sf-note{margin-top:8px;text-align:center;font-size:.6875rem;letter-spacing:.03125rem;color:rgba(184,176,216,.28);}
+.sf-div{margin:14px 0 12px;}
+.ov-row{display:flex;align-items:center;margin-bottom:8px;}
+.ov-name{flex:none;width:72px;font-size:.75rem;letter-spacing:.03125rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ov-bars{flex:1;display:flex;flex-direction:column;gap:2px;padding:0 8px;}
+.ov-bar{display:flex;align-items:center;}
+.ov-label{flex:none;width:1.875rem;margin-left:6px;text-align:right;white-space:nowrap;font-size:.6875rem;letter-spacing:.03125rem;color:var(--c);}
+
+/* ── Taste twins ──────────────────────────────────────────────────────── */
+.avatar{flex:none;width:var(--size);height:var(--size);border-radius:50%;border:2px solid var(--c);
+  background:linear-gradient(var(--c18),var(--c18)),var(--surface);display:grid;place-items:center;
+  font-size:calc(var(--size) * .36);font-weight:800;color:var(--on-surface);white-space:nowrap;}
+.avatar.glowing{box-shadow:0 0 14px rgba(244,63,94,.5);}
+.cp-hero{display:flex;align-items:center;}
+.cp-pair{position:relative;flex:none;width:84px;height:52px;}
+.cp-pair .avatar{position:absolute;top:2px;}
+.cp-pair .avatar:first-child{left:0;}
+.cp-pair .avatar:last-child{right:0;}
+.cp-who{flex:1;min-width:0;margin-left:14px;display:flex;flex-direction:column;}
+.cp-closest{font-size:.6875rem;font-weight:800;letter-spacing:.05rem;color:var(--on-surface-var);}
+.cp-name{font-size:1.25rem;letter-spacing:.0625rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.cp-pct{display:grid;font-size:2rem;font-weight:800;font-variant-numeric:tabular-nums;color:#F43F5E;}
+.cp-pct > span{grid-area:1/1;text-align:right;}
+.cp-pct .ghost{visibility:hidden;}
+.cp-div{margin:14px 0 12px;}
+.cp-row{display:flex;align-items:center;}
+.cp-row + .cp-row{margin-top:8px;}
+.cp-row .bar-track{margin-left:12px;}
+.cp-row-pct{flex:none;width:40px;margin-left:10px;text-align:right;font-size:.75rem;letter-spacing:.03125rem;color:#F43F5E;}
+
+/* ── Group consensus ──────────────────────────────────────────────────── */
+.cs-sub{display:flex;align-items:center;padding-bottom:6px;}
+.cs-sub i{width:2px;height:13px;border-radius:2px;background:var(--on-surface-var);margin-right:6px;}
+.cs-sub span{font-size:.6875rem;font-weight:800;letter-spacing:.05rem;color:var(--on-surface-var);}
+.cs-row{display:flex;align-items:center;padding:7px 12px;border-radius:12px;background:rgba(56,189,248,.08);}
+.cs-row + .cs-row{margin-top:6px;}
+.cs-flag{font-size:1.375rem;}
+.cs-mid{flex:1;min-width:0;margin-left:8px;display:flex;flex-direction:column;}
+.cs-name{font-size:.875rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.cs-strip{display:block;width:100%;}
+.cs-badge{flex:none;width:64px;margin-left:10px;padding:6px 0;border-radius:6px;background:rgba(56,189,248,.14);
+  text-align:center;font-size:.75rem;letter-spacing:.03125rem;color:#38BDF8;}
+.cs-div{margin:16px 0;}
+
+/* ── Rank shift ───────────────────────────────────────────────────────── */
+.rs-head{display:flex;justify-content:space-between;padding-bottom:6px;font-size:.6875rem;font-weight:800;letter-spacing:.05rem;}
+.rs-group{color:#F97316;}
+.rs-official{color:#4ADE80;}
+.rs-body{display:flex;}
+.rs-col{flex:none;width:3rem;}
+.rs-cell{height:24px;display:flex;align-items:center;gap:4px;}
+.rs-col.lead .rs-cell{justify-content:flex-end;}
+.rs-cell.dim{opacity:.35;}
+.rs-rank{width:1.25rem;font-size:.75rem;font-weight:800;letter-spacing:.03125rem;white-space:nowrap;}
+.lead .rs-rank{text-align:right;color:#F97316;}
+.trail .rs-rank{color:#4ADE80;}
+.rs-flag{font-size:.9375rem;line-height:1.125rem;}
+.rs-lines{flex:1;min-width:0;height:100%;margin:0 6px;display:block;}
+
+/* ── Official & group results ─────────────────────────────────────────── */
+.or-head{display:flex;align-items:flex-start;padding-bottom:4px;}
+.or-ranks{flex:none;width:50px;display:flex;align-items:center;}
+.or-h{display:flex;flex-direction:column;align-items:center;}
+/* Both rank columns are 22 px wide, the "#" headers and the numbers below them centred in them. */
+.or-ranks .or-rank,.or-ranks .or-group{width:22px;text-align:center;}
+.or-ranks .or-rank{margin-right:4px;}
+.or-country{flex:1;min-width:0;margin-left:10px;align-items:flex-start;}
+.or-head .or-num{flex:none;width:60px;}
+.or-arrow{height:15px;font-size:.8125rem;line-height:15px;font-weight:800;color:var(--c);}
+.or-htext{font-size:.75rem;font-weight:800;letter-spacing:.05rem;white-space:nowrap;color:var(--c55);}
+.or-h.active .or-htext{color:var(--c);}
+.or-h.plain .or-htext{color:var(--on-surface-var);}
+.or-row{display:flex;align-items:center;padding:5px 0;}
+.or-sep{display:block;height:.5px;background:rgba(46,40,80,.4);}
+.or-row .or-rank{font-size:.75rem;letter-spacing:.03125rem;color:#4ADE80;}
+.or-row.top .or-rank{font-weight:800;}
+.or-row .or-group{font-size:.75rem;font-weight:800;letter-spacing:.03125rem;color:#F97316;}
+/* The app's 20 sp line height ends up as the emoji's own (measured 22.3 dp on the test phone). */
+.or-flag{flex:none;width:28px;margin-left:10px;font-size:1.125rem;line-height:1.39rem;}
+.or-name{flex:1;min-width:0;font-size:.75rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.or-row .or-num{flex:none;width:60px;text-align:center;font-size:.75rem;letter-spacing:.03125rem;color:rgba(184,176,216,.7);}
+.or-row .or-num.total{font-weight:800;}
+.or-row [data-col]{cursor:pointer;}
+
+/* ── Coming soon ──────────────────────────────────────────────────────── */
+.as-soon{height:100%;overflow-y:auto;padding-bottom:56px;}
+.soon-body{margin-top:12px;padding:0 36px;text-align:center;font-size:.875rem;color:rgba(184,176,216,.7);}
+.soon-cards{margin-top:4px;padding:0 16px;opacity:.32;}
+.soon-cards .as-card{margin-top:16px;}
+.soon-line{display:block;height:13px;border-radius:6px;background:rgba(240,238,255,.18);}
+.soon-line + .soon-line{margin-top:10px;}
+
+/* ── Story mode and browse mode ───────────────────────────────────────────
+   --reveal runs 0 (story: one full-width card, Back/Next) → 1 (browse: peeking pager, share
+   buttons, jump strip). The card keeps its width: the page's own inset hands over to the pager's. */
+.as-root{--reveal:1;}
+.as-root.instant *{transition:none !important;}
+.as-page{left:calc(16px * var(--reveal));right:calc(16px * var(--reveal));}
+.as-page-in{padding:0 calc(16px * (1 - var(--reveal)));}
+
+/* ShareSaveButtons: expands in below the hero when the story ends (0.5 s, fading in from 0.2 s). */
+.as-share{flex:none;display:grid;grid-template-rows:1fr;transition:grid-template-rows .5s cubic-bezier(.4,0,.2,1);}
+.as-share.collapsed{grid-template-rows:0fr;}
+.as-share > div{min-height:0;overflow:hidden;transition:opacity .5s cubic-bezier(.4,0,.2,1) .2s;}
+.as-share.collapsed > div{opacity:0;transition-duration:.3s;transition-delay:0s;}
+/* The menu hangs below the row, outside the collapsing box. */
+.as-share:not(.collapsed) > div{overflow:visible;}
+.as-share-row{display:flex;justify-content:center;gap:10px;padding:0 16px 8px;}
+.as-share-row > div{position:relative;}
+/* CaptureButton: outlined pill, scales down a little while pressed (pressSpring() in aftershow.js). */
+.cap-btn{display:flex;align-items:center;gap:7px;padding:8px 19px;/* the app's 9/20 dp, its border drawn inside them */border:1px solid rgba(184,176,216,.35);border-radius:20px;
+  color:rgba(184,176,216,.65);font-size:.75rem;letter-spacing:.03125rem;line-height:1rem;}
+.cap-btn:disabled{border-color:rgba(184,176,216,.18);color:rgba(184,176,216,.35);}
+.cap-btn svg{width:15px;height:15px;fill:currentColor;flex:none;}
+.cap-btn .cap-spin{width:15px;height:15px;color:currentColor;}
+.cap-btn .cap-spin circle{stroke-width:2.4;}
+/* The format menu (DropdownMenu). */
+.cap-menu{position:absolute;left:0;top:calc(100% + 4px);z-index:20;transform-origin:0 0;min-width:112px;padding:8px 0;border-radius:4px;background:#211F26;
+  box-shadow:0 2px 6px rgba(0,0,0,.35),0 1px 2px rgba(0,0,0,.3);}
+.cap-menu button{display:flex;align-items:center;gap:12px;width:100%;height:48px;padding:0 12px;white-space:nowrap;
+  font-size:.875rem;font-weight:700;letter-spacing:1px;/* labelLarge */color:var(--on-surface);text-align:left;}
+.cap-menu svg{width:24px;height:24px;fill:var(--on-surface-var);flex:none;}
+
+/* The slot under the pager: Back/Next in story mode, the jump strip in browse mode. */
+.as-bottom{flex:none;position:relative;height:calc(60px - 4px * var(--reveal));display:flex;align-items:center;justify-content:center;}
+.as-story-btns{position:absolute;display:flex;gap:10px;opacity:calc(1 - var(--reveal));}
+.as-bottom.browse .as-story-btns{visibility:hidden;}
+.as-bottom.story .as-strip{visibility:hidden;}
+
+/* CardJumpStrip: one glyph per card in its accent; the active one in a glowing circle. */
+.as-strip{position:absolute;left:0;right:0;top:50%;height:44px;margin-top:-22px;opacity:var(--reveal);touch-action:none;
+  user-select:none;-webkit-user-select:none;}
+.as-strip-row{position:absolute;left:16px;right:16px;top:0;bottom:0;display:flex;}
+.as-strip-slot{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;}
+.as-glyph{width:var(--g);height:var(--g);border-radius:50%;display:grid;place-items:center;}
+.as-glyph svg{width:calc(var(--g) * .72);height:calc(var(--g) * .72);fill:var(--c45);}
+.as-glyph.selected{background:var(--c18);box-shadow:0 0 10px var(--c50);}
+.as-glyph.selected svg{fill:var(--c);}
+.as-strip-bubble{position:absolute;bottom:calc(100% + 4px);display:flex;align-items:center;gap:5px;padding:6px 10px;white-space:nowrap;
+  border-radius:10px;border:1px solid var(--c);background:var(--surface-var);box-shadow:0 0 12px var(--c45);pointer-events:none;
+  font-size:.6875rem;line-height:1rem;letter-spacing:.0625rem;color:var(--on-surface);}
+.as-strip-bubble svg{width:14px;height:14px;fill:var(--c);flex:none;}
+
+/* ── Share images (aftershowshare.js) ─────────────────────────────────────
+   Laid out off screen, then drawn into an image; the wrapper replaces the body's font settings. */
+.as-export-host{position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;z-index:-1;}
+.as-export,.as-summary{font-family:var(--flags),'Montserrat',system-ui,sans-serif;font-weight:700;font-size:.875rem;
+  color:var(--on-surface);background:var(--bg);-webkit-font-smoothing:antialiased;text-align:left;}
+.as-export .ex-map{padding:16px 16px 0;}
+.as-export .ex-cols{display:flex;align-items:flex-start;padding:0 8px;}
+.as-export .ex-col{flex:1;min-width:0;}
+.as-export .ex-slot{padding:16px 8px 0;}
+.as-export .ex-foot{display:flex;justify-content:center;padding:24px 0 20px;}
+.as-export .ex-foot img{height:28px;display:block;}
+.map-panels{display:flex;gap:10px;}
+.map-panel{flex:1;min-width:0;}
+.map-panel-label{display:block;padding-bottom:6px;font-size:.6875rem;font-weight:800;letter-spacing:.05rem;}
+.map-panel .heatmap{margin-top:0;}
+
+/* Summary card: sizes in px at 1 px per dp (drawn at 3×), text at a fixed scale like the app. */
+.as-summary{position:relative;width:360px;height:640px;overflow:hidden;display:flex;flex-direction:column;align-items:center;
+  padding:10px 18px 0;font-size:14px;
+  background:radial-gradient(circle 324px at 50% 0,rgba(168,85,247,.22),transparent),
+    radial-gradient(circle 324px at 100% 100%,rgba(6,182,212,.12),transparent),var(--bg);}
+.as-summary > *{position:relative;flex:none;}
+.as-summary > .sm-sparkles{position:absolute;left:0;top:0;width:360px;height:640px;}
+.as-summary .as-word{font-size:27px;line-height:27px;}
+.as-summary .as-sub{font-size:13.5px;line-height:16.2px;}
+.as-summary .as-sub span{animation:none;background:var(--brand);-webkit-background-clip:text;background-clip:text;}
+.sm-spacer{height:12px;}
+.as-summary .sm-gap{flex:1 0 6px;}
+.as-summary .sm-end{flex:1.5 0 0;}
+.sm-panel{width:100%;padding:10px 12px;border-radius:14px;border:1px solid var(--accent-border);background:rgba(26,23,48,.85);}
+.sm-tile{padding:8px 12px;flex:1;min-width:0;}
+.sm-label{font-size:9.5px;line-height:11px;font-weight:800;letter-spacing:.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.sm-detail{font-size:11px;line-height:13px;font-weight:700;white-space:nowrap;}
+.sm-details{display:flex;gap:6px;}
+.sm-headline{margin:4px 0 2px;font-size:14px;line-height:17px;font-weight:800;white-space:pre;overflow:hidden;text-overflow:ellipsis;}
+.as-summary .sm-row{display:flex;gap:6px;width:100%;}
+.as-summary .sm-row-gap{height:6px;}
+.sm-podium{display:flex;align-items:flex-end;padding-top:4px;}
+.sm-place{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;}
+.sm-place.winner{flex-grow:1.2;}
+.sm-flag{position:relative;font-size:26px;line-height:30px;}
+.sm-medal{position:absolute;left:-10px;top:-4px;font-size:12px;line-height:normal;}
+.winner .sm-flag{font-size:34px;line-height:38px;}
+.winner .sm-medal{left:-12px;font-size:15px;}
+.sm-country{max-width:100%;font-size:12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.winner .sm-country{font-size:14px;font-weight:800;}
+.sm-maps{display:flex;justify-content:center;gap:20px;}
+.sm-map{width:120px;}
+.sm-map.alone{width:220px;}
+/* The heading may reach past its map, into the gap or the panel's spare width ("VIRALLISET TULOKSET"). */
+.sm-map .sm-label{padding-bottom:4px;width:max-content;overflow:visible;}
+.sm-map .heatmap{margin-top:0;}
+.sm-shared{display:flex;align-items:center;}
+.sm-shared-text{flex:1;min-width:0;}
+.sm-hint{margin-top:2px;font-size:10px;line-height:12px;color:rgba(184,176,216,.55);white-space:nowrap;}
+.sm-stat{margin-left:8px;display:flex;flex-direction:column;align-items:center;}
+.sm-stat + .sm-stat{margin-left:14px;}
+.sm-stat b{font-size:18px;line-height:20px;font-weight:800;color:var(--c);text-shadow:0 0 5px var(--c);}
+.sm-stat span{font-size:9px;line-height:10px;font-weight:700;color:rgba(184,176,216,.55);}
+.sm-logo{height:22px;margin:10px 0;display:block;}
+
+@media (prefers-reduced-motion: reduce){
+  .as-sub span{animation:none;}
+}
