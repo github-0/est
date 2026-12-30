@@ -67,10 +67,21 @@
 
 /* Rejoin link */
 .rejoin-actions{display:flex;flex-wrap:wrap;gap:8px;}
+/* Card and nudge: "Send to myself" full width on top, the others as equal tiles (icon over label) below,
+   so "Show code" ↔ "Hide code" doesn't change any width. The install card's .rejoin-actions stays a row. */
+.rejoin-card .rejoin-actions,.dlg.nudge .rejoin-actions{display:grid;grid-template-columns:repeat(3,1fr);}
+.dlg.nudge .rejoin-actions{grid-template-columns:1fr 1fr;}
+:is(.rejoin-card,.dlg.nudge) .chip-btn{justify-content:center;}
+:is(.rejoin-card,.dlg.nudge) .chip-btn[data-rejoin=send]{grid-column:1/-1;}
+:is(.rejoin-card,.dlg.nudge) .chip-btn:not([data-rejoin=send]){flex-direction:column;gap:4px;border-radius:14px;padding:10px 4px;font-size:.75rem;}
+:is(.rejoin-card,.dlg.nudge) .chip-btn span{text-align:center;}
 .rejoin-code{display:flex;flex-direction:column;gap:4px;background:var(--surface-var);border-radius:12px;padding:10px 14px;}
 .rejoin-code-label{font-size:.6875rem;color:rgba(184,176,216,.6);letter-spacing:.5px;}
 .rejoin-code code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.05rem;letter-spacing:.1em;color:var(--on-surface);user-select:all;}
 .dlg.nudge .rejoin-actions{margin-top:4px;}
+/* Its "Later" sits 16 px under the tiles (the panel's gap) and closer to the bottom edge; the button keeps its 40 px height. */
+.dlg.nudge .dlg-panel{padding-bottom:12px;}
+.dlg.nudge .dlg-buttons{margin-top:-14px;}
 /* Rename dialog: the error line takes no room until there is one, then sits 4 dp under the field. */
 .dlg .err-slot{margin-top:-8px;}
 .dlg .err-slot:empty{display:none;}

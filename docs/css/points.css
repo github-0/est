@@ -109,8 +109,8 @@ table.grid{border-collapse:collapse;table-layout:fixed;width:calc(var(--rank-w) 
 }
 
 /* Point picker: phone-sized on a wide window too (its chips are square, so a wider dialog only grows them);
-   the cap leaves every phone up to 451 px wide at the usual dialog width. */
-dialog.dlg.picker{width:clamp(280px,calc(100vw - 91px),360px);}
+   on a phone it leaves 16 px on each side (narrower than other dialogs), so phones 392 px and wider get the cap. */
+dialog.dlg.picker{width:clamp(280px,calc(100vw - 32px),360px);}
 .dlg.picker .dlg-panel{background:var(--surface-var);gap:0;padding:24px 24px 12px;}
 .dlg.picker .dlg-body{color:var(--on-surface);gap:0;}
 /* Text on the picker's surfaceVariant takes onSurfaceVariant, as in the app (titleLarge: 20 sp, extra bold, 1 sp spacing). */

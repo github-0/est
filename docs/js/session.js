@@ -1,7 +1,7 @@
 // Startup, sign-in and the room session: entering and leaving rooms, the room's live listeners,
 // the presence heartbeat and the connection status. The web counterpart of MainViewModel.
 import * as repo from "./repo.js";
-import { store, envStore, testMode } from "./env.js";
+import { store, envStore, testMode, openedLink } from "./env.js";
 import { state, set, on, SHOW_IDS } from "./state.js";
 import { firebaseConfig } from "../firebase-config.js";
 import { parsePersonalLink, clearHash } from "./identity.js";
@@ -24,11 +24,19 @@ let offlineTimer = null;
 let removedHandler = () => {};
 // A personal link this page was opened with. The rejoin code leaves the address bar at once, before any
 // dialog or tab adds a history entry that would copy the address.
-let pendingLink = parsePersonalLink(location.hash);
+let pendingLink = parsePersonalLink("#" + openedLink);
 if (pendingLink) clearHash();
 // A personal link opened in a tab that already shows the app changes only the "#…" part, which
-// doesn't load the page again: reload, so it's handled as on a fresh start.
-addEventListener("hashchange", () => { if (parsePersonalLink(location.hash)) location.reload(); });
+// doesn't load the page again: reload, so it's handled as on a fresh start. The link leaves the
+// address before the reload and reaches it through sessionStorage: a reload of the address with
+// the link left its history entry holding the code in Chromium.
+addEventListener("hashchange", () => {
+  const link = parsePersonalLink(location.hash);
+  if (!link) return;
+  clearHash();
+  try { sessionStorage.setItem("est.openedLink", link.hash); } catch { /* the link is lost; the page still reloads */ }
+  location.reload();
+});
 let linkHandler = null;
 
 // Hooks for the UI: what to do when the creator removes us, and how to confirm a personal link.

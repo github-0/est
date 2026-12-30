@@ -14,7 +14,7 @@ A web app for scoring Eurovision entries in real time with your group, from the 
 ## Technical
 
 - The app uses a Google Firestore backend. 
-- Participants and official results has to be updated by each year using the admin.py -tool.
+- Participants and official results has to be updated each year using the admin.py -tool.
 
 ## Host your own copy
 

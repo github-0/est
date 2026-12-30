@@ -125,7 +125,7 @@ export function installCard() {
   const s = t();
   return card(`
     ${cardLabel(s.installTitle)}
-    <p class="card-text">${esc(iosBrowserTab ? s.rejoinIosHint : s.installIntro)}</p>
+    <p class="card-text">${esc(iosBrowserTab ? s.installIosIntro : s.installIntro)}</p>
     <div class="rejoin-actions">
       <button class="chip-btn" id="install">${ICONS.addToHome}<span>${esc(s.installButton)}</span></button>
     </div>`, { cls: "install-card" });

@@ -16,7 +16,18 @@ export const store = {
 // per environment; username, language and the other prefs are shared.
 // A personal link opened in this page names its database ("t=1": test, none: production) and
 // switches to it before anything is read. A link pasted into the rejoin form reloads into it.
-const linkParams = new URLSearchParams(location.hash.slice(1));
+// openedLink: the "#…" part of a personal link this page was opened with: from the address, or
+// handed over by a reload (session.js), which takes it out of the address before reloading.
+function takeOpenedLink() {
+  if (location.hash) return location.hash.slice(1);
+  try {
+    const hash = sessionStorage.getItem("est.openedLink") ?? "";
+    sessionStorage.removeItem("est.openedLink");
+    return hash;
+  } catch { return ""; }
+}
+export const openedLink = takeOpenedLink();
+const linkParams = new URLSearchParams(openedLink);
 if (linkParams.has("c")) store.set("testMode", linkParams.get("t") === "1" ? "1" : null);
 export const testMode = store.get("testMode") === "1";
 const ENV_KEYS = new Set(["roomCode", "lastRoom", "showId"]);
